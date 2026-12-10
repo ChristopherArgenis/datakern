@@ -1,6 +1,6 @@
 PYTHON ?= python3
 
-.PHONY: install dev test unit adversary lint format typecheck check clean
+.PHONY: install dev test unit adversary lint format typecheck lint-contracts check dist dist-check clean
 
 install:
 	$(PYTHON) -m pip install -e .
@@ -27,7 +27,16 @@ format:
 typecheck:
 	$(PYTHON) -m mypy
 
-check: lint typecheck test
+lint-contracts:
+	$(PYTHON) -m datakern lint-contracts configs --strict
+
+check: lint typecheck lint-contracts test
+
+dist:
+	$(PYTHON) tools/reproducible_build.py --out dist
+
+dist-check:
+	$(PYTHON) tools/reproducible_build.py --out dist --check
 
 clean:
 	rm -rf build dist *.egg-info .pytest_cache .mypy_cache .ruff_cache .coverage htmlcov

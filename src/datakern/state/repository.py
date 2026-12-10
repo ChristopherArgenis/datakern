@@ -694,6 +694,23 @@ class Repository:
             self._set_ref(branch, target, expected=current, action=action)
             return target
 
+    # ------------------------------------------------------------------ #
+    # orchestration
+    # ------------------------------------------------------------------ #
+    def engine(self, executor: Any = None) -> Any:
+        """A :class:`~datakern.core.engine.Engine` that keeps checkpoints and
+        run records inside this repository (``.datakern/checkpoints`` and
+        ``.datakern/runs``)."""
+        from datakern.core.engine import Engine
+
+        return Engine.for_repository(self, executor)
+
+    def runs(self) -> list[Any]:
+        """Run records of pipelines executed with :meth:`engine`, oldest first."""
+        from datakern.core.runs import LocalRunStore
+
+        return list(LocalRunStore(self.dir / "runs"))
+
     def diff(self, base: str | None = "HEAD~1", target: str = "HEAD") -> StateDiff:
         """Structural + statistical diff of every dataset between two revisions."""
         base_id = self.resolve(base) if base is not None else None

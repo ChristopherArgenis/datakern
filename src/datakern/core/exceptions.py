@@ -119,13 +119,20 @@ class CycleError(DAGError):
 class NodeExecutionError(DAGError):
     """A pipeline node raised while executing."""
 
-    def __init__(self, node: str, cause: BaseException) -> None:
+    def __init__(self, node: str, cause: BaseException, *, partial: Any = None) -> None:
         super().__init__(f"node {node!r} failed: {cause!r}")
         self.node = node
         self.cause = cause
+        #: The :class:`~datakern.core.engine.RunResult` of the nodes that did finish.
+        self.partial = partial
+
+
+class CheckpointError(DAGError):
+    """A node output cannot be checkpointed or a checkpoint is unusable."""
 
 
 __all__ = [
+    "CheckpointError",
     "ConcurrentUpdateError",
     "ContractDefinitionError",
     "ContractError",

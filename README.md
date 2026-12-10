@@ -55,17 +55,45 @@ dk.checkout("main")
 | Capa 1 · Ingeniería & Contratos | `datakern.contracts` | ✅ Bloque 1 |
 | Motor de estados Git | `datakern.state` | ✅ Bloque 1 |
 | RBAC + interfaces por rol | `datakern.roles` | ✅ base (validación completa en Bloque 3) |
-| Orquestador DAG | `datakern.core` | 🟡 base local (checkpoints en Bloque 2) |
+| Orquestador DAG + checkpoints + linaje de ejecución | `datakern.core` | ✅ Bloque 2 (delegación remota en Bloque 3) |
+| CLI para CI (`validate`, `certify`, `verify`, `lint-contracts`, `fsck`) | `datakern.cli` | ✅ Bloque 2 |
 | Telemetría WebSocket | `datakern.telemetry` | 🟡 ring buffer + framing (transporte en Bloque 3) |
 | Infraestructura híbrida | `datakern.deploy` | 🟡 router de decisión (ejecución en Bloque 3) |
 
 Más detalle en [`docs/architecture/system_design.md`](docs/architecture/system_design.md) y
 [`docs/architecture/data_contracts_spec.md`](docs/architecture/data_contracts_spec.md).
 
+## Pipelines con reanudación
+
+```python
+dag = dk.DAG("features")
+
+@dag.node()
+def raw():
+    return dk.read("users")
+
+@dag.node(depends_on=["raw"], version="v2")
+def active(raw):
+    return [r for r in raw if r["session_count"] > 0]
+
+result = dk.run(dag)          # checkpoints y linaje en .datakern/
+result = dk.run(dag)          # todo se restaura: result.cached == ["raw", "active"]
+```
+
+## CLI
+
+```bash
+datakern validate configs/contracts.default.json data.csv
+datakern certify configs/contracts.default.json data.csv -o data.manifest.json
+datakern verify data.manifest.json data.csv
+datakern lint-contracts configs --strict
+```
+
 ## Desarrollo
 
 ```bash
-make check   # ruff + mypy --strict + pytest
+make check        # ruff + mypy --strict + lint de contratos + pytest
+make dist-check   # build reproducible: dos builds, bytes idénticos
 ```
 
 Guías: [primeros pasos](docs/guides/getting_started.md) ·

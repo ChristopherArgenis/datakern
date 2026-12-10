@@ -101,3 +101,16 @@ def test_node_failure_is_wrapped():
         Engine().run(dag)
     assert info.value.node == "boom"
     assert isinstance(info.value.cause, ZeroDivisionError)
+
+
+def test_critical_path():
+    dag = build()
+    path, total = dag.critical_path({"raw": 1, "doubled": 5, "total": 2, "report": 1})
+    assert path == ["raw", "doubled", "report"]
+    assert total == 7
+    hinted = DAG()
+    hinted.add("a", lambda: 1, resources={"expected_duration_s": 3})
+    hinted.add("b", lambda: 1)
+    hinted.add("c", lambda a, b: 1, depends_on=["a", "b"])
+    assert hinted.critical_path() == (["a", "c"], 4.0)
+    assert DAG().critical_path() == ([], 0.0)

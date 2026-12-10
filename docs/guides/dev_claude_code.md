@@ -19,11 +19,8 @@
 
 ## Plantillas de instrucciones por bloque
 
-```bash
-claude "Bloque 2: implementa checkpoints por nodo en src/datakern/core/engine.py \
-persistidos en el repositorio de estado, con reanudación selectiva que no recompute \
-nodos válidos. Añade tests en tests/unit/test_dag.py y actualiza system_design.md."
-```
+Antes de publicar cambios de empaquetado: `make dist-check` (necesita red para instalar el
+backend fijado en un virtualenv aislado).
 
 ```bash
 claude "Bloque 3: implementa TelemetryServer.serve con websockets, consumiendo \

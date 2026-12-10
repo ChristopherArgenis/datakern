@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,14 +8,14 @@ dynamic = ["version"]
 description = "Universal open-source data kernel and meta-framework: data contracts, Git-native state, hybrid execution and real-time telemetry."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 authors = [{ name = "datakern contributors" }]
 keywords = ["data-engineering", "data-contracts", "mlops", "lineage", "dag", "versioning"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.10",
@@ -44,6 +44,9 @@ dev = [
     "mypy>=1.10",
     "types-PyYAML",
 ]
+
+[project.scripts]
+datakern = "datakern.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/ChristopherArgenis/datakern"

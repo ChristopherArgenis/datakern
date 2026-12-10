@@ -129,6 +129,12 @@ def read(name: str, rev: str = "HEAD") -> list[dict[str, Any]]:
     return repo().read(name, rev)
 
 
+def run(dag: DAG, **kwargs: Any) -> RunResult:
+    """Run ``dag`` with checkpoints and lineage stored in the active repository."""
+    engine: Engine = repo().engine(kwargs.pop("executor", None))
+    return engine.run(dag, **kwargs)
+
+
 def rollback(to: str = "HEAD~1", *, branch: str | None = None, reason: str | None = None) -> str:
     return repo().rollback(to, branch=branch, reason=reason)
 
@@ -179,6 +185,7 @@ __all__ = [
     "repo",
     "requires",
     "rollback",
+    "run",
     "validate",
     "validate_io",
 ]

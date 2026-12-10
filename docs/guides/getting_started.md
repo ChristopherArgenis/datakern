@@ -82,3 +82,38 @@ def revenue(load):
 
 print(dk.Engine().run(dag)["revenue"])
 ```
+
+## 7. Reanudar pipelines con checkpoints
+
+```python
+dag = dk.DAG("orders_features")
+
+@dag.node(volatile=True)          # lee una fuente externa: siempre se recalcula
+def load():
+    return dk.read("orders")
+
+@dag.node(depends_on=["load"], version="2")
+def paid(load):
+    return [r for r in load if r["status"] == "paid"]
+
+@dag.node(depends_on=["paid"])
+def revenue(paid):
+    return sum(r["amount"] for r in paid)
+
+first = dk.run(dag)
+again = dk.run(dag)
+print(again.cached)               # ['paid', 'revenue']: 'load' es volátil pero su salida no cambió
+print(dk.repo().runs()[-1].lineage_of("revenue"))
+```
+
+Si un nodo falla, se lanza `NodeExecutionError` con `exc.partial`; al volver a ejecutar sólo se
+recalcula lo que no terminó.
+
+## 8. Validar en CI
+
+```bash
+datakern lint-contracts configs --strict
+datakern certify orders.contract.json orders.csv -o orders.manifest.json --upstream shop_db.orders
+datakern verify orders.manifest.json orders.csv
+datakern fsck
+```

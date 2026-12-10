@@ -33,6 +33,17 @@ class Node:
     depends_on: tuple[str, ...] = ()
     resources: Mapping[str, Any] = field(default_factory=dict)
     description: str | None = None
+    #: Explicit cache-busting version; bump it when behaviour changes without a code change.
+    version: str | None = None
+    #: Persist this node's output as a checkpoint.
+    checkpoint: bool = True
+    #: Always recompute (e.g. nodes reading external, mutable sources).
+    volatile: bool = False
+    #: Checkpoint codec: "json" (safe, default) or "pickle" (trusted stores only).
+    codec: str = "json"
+
+
+_NODE_OPTION_KEYS = ("resources", "description", "version", "checkpoint", "volatile", "codec")
 
 
 class DAG:
@@ -49,6 +60,10 @@ class DAG:
         depends_on: Iterable[str] = (),
         resources: Mapping[str, Any] | None = None,
         description: str | None = None,
+        version: str | None = None,
+        checkpoint: bool = True,
+        volatile: bool = False,
+        codec: str = "json",
     ) -> Node:
         if not isinstance(name, str) or not _NODE_NAME_RE.match(name):
             raise DAGError(f"invalid node name {name!r}: it must be a Python identifier")
@@ -59,7 +74,19 @@ class DAG:
         deps = tuple(dict.fromkeys(depends_on))
         if name in deps:
             raise CycleError(f"node {name!r} depends on itself")
-        node = Node(name, fn, deps, dict(resources or {}), description or fn.__doc__)
+        if codec not in ("json", "pickle"):
+            raise DAGError(f"node {name!r}: unknown codec {codec!r}")
+        node = Node(
+            name,
+            fn,
+            deps,
+            dict(resources or {}),
+            description or fn.__doc__,
+            version=version,
+            checkpoint=checkpoint,
+            volatile=volatile,
+            codec=codec,
+        )
         self._nodes[name] = node
         return node
 
@@ -68,12 +95,15 @@ class DAG:
         name: str | None = None,
         *,
         depends_on: Iterable[str] = (),
-        resources: Mapping[str, Any] | None = None,
+        **options: Any,
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-        """Decorator form of :meth:`add`."""
+        """Decorator form of :meth:`add` (accepts the same keyword options)."""
+        unknown = set(options) - set(_NODE_OPTION_KEYS)
+        if unknown:
+            raise DAGError(f"unknown node options: {sorted(unknown)}")
 
         def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
-            self.add(name or fn.__name__, fn, depends_on=depends_on, resources=resources)
+            self.add(name or fn.__name__, fn, depends_on=depends_on, **options)
             return fn
 
         return decorator
@@ -148,8 +178,39 @@ class DAG:
         for name in self.topological_order():
             if name in keep:
                 node = self._nodes[name]
-                sub.add(name, node.fn, depends_on=node.depends_on, resources=node.resources)
+                sub._nodes[name] = node
         return sub
+
+    def critical_path(self, durations: Mapping[str, float] | None = None) -> tuple[list[str], float]:
+        """Longest-duration dependency chain.
+
+        Durations come from ``durations`` or each node's
+        ``resources["expected_duration_s"]`` (default 1.0). The critical path
+        bounds the wall-clock time of the pipeline under unlimited parallelism.
+        """
+        self.validate()
+
+        def weight(name: str) -> float:
+            if durations is not None and name in durations:
+                return float(durations[name])
+            return float(self._nodes[name].resources.get("expected_duration_s", 1.0))
+
+        best: dict[str, float] = {}
+        prev: dict[str, str | None] = {}
+        for name in self.topological_order():
+            deps = self._nodes[name].depends_on
+            parent = max(deps, key=lambda d: best[d]) if deps else None
+            best[name] = weight(name) + (best[parent] if parent else 0.0)
+            prev[name] = parent
+        if not best:
+            return [], 0.0
+        end: str | None = max(best, key=lambda n: best[n])
+        total = best[end] if end else 0.0
+        path: list[str] = []
+        while end is not None:
+            path.append(end)
+            end = prev[end]
+        return path[::-1], total
 
     def __repr__(self) -> str:
         return f"DAG({self.name!r}, nodes={len(self)})"

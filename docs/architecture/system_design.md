@@ -10,13 +10,15 @@ import datakern                      -> API superior (src/datakern/__init__.py)
 ├── contracts/   Capa 1: tipos, esquemas, contratos, validador, manifiestos
 ├── state/       Motor de estados tipo Git (object store, commits, ramas, diff, rollback)
 ├── roles/       RBAC + workspaces por rol (ingeniería, analítica, ciencia)
-├── core/        Orquestador DAG, scheduler, engine, jerarquía de excepciones
+├── core/        Orquestador DAG, checkpoints, registros de ejecución, scheduler, engine, excepciones
 ├── telemetry/   Ring buffer, framing binario/JSON, servidor WebSocket (Bloque 3)
 └── deploy/      Router híbrido contenedor/serverless y targets (Bloque 3)
 ```
 
 Regla de dependencias (sin ciclos): `core.exceptions` ← `_canonical` ← `contracts` ← `state` ← `roles`.
-`core.dag/engine/scheduler` no dependen de `contracts` ni de `state`.
+`core.dag/engine/scheduler/checkpoint/runs` no dependen de `contracts` ni de `state`; `datakern.core`
+carga sus submódulos de forma perezosa (PEP 562) para que `core.exceptions` sea importable desde
+cualquier capa sin ciclos.
 
 ## Serialización canónica (`datakern/_canonical.py`)
 
@@ -76,14 +78,73 @@ asyncio. Los workspaces (`DataEngineerWorkspace`, `DataAnalystWorkspace`,
 ## Orquestación (`datakern/core`)
 
 `DAG` valida nombres, dependencias y ciclos (stdlib `graphlib`), calcula niveles paralelos,
-ancestros/descendientes y subgrafos mínimos. `Engine.run` ejecuta el plan por etapas sobre un
-`Executor` (`LocalExecutor` o `ThreadExecutor`).
+ancestros/descendientes, subgrafos mínimos y el camino crítico (`critical_path`). `Engine.run`
+ejecuta el plan por etapas sobre un `Executor` (`LocalExecutor` o `ThreadExecutor`).
+
+### Checkpoints y reanudación selectiva (`core/checkpoint.py`)
+
+La clave de checkpoint de un nodo describe *qué* calcula, no *cuándo*:
+
+```
+key = SHA-256(nombre, fingerprint del código, version, hashes de las salidas de sus dependencias)
+```
+
+* **Fingerprint del código**: fuente normalizada (o bytecode si no hay fuente) + valores capturados
+  (argumentos por defecto y variables de closure serializables). Un valor capturado no serializable
+  sólo aporta su tipo: para esos nodos se usa `version=`.
+* **Invalidación automática**: si cambia un nodo, cambia su salida y por tanto las claves de todos
+  sus descendientes. Lo que no cambió se restaura del almacén.
+* **`force=[...]`** recalcula nodos concretos; si su salida resulta idéntica, los descendientes
+  siguen en caché (direccionamiento por contenido).
+* **`volatile=True`** para nodos que leen fuentes externas mutables (siempre se recalculan);
+  **`checkpoint=False`** para no persistir una salida.
+* **Fallos**: el resto de la etapa termina y se persiste, se guarda un registro `failed` y
+  `NodeExecutionError.partial` lleva los resultados parciales. Re-ejecutar retoma desde ahí.
+* **Códecs**: `json` (canónico, por defecto, seguro ante almacenes no confiables) o `pickle`
+  (objetos arbitrarios; sólo con almacenes confiables). El códec lo decide el nodo, nunca el
+  archivo almacenado, y al restaurar se verifica el hash del payload: un checkpoint alterado se
+  descarta y el nodo se recalcula. El almacén garantiza **integridad** (corrupción); la
+  **autenticidad** frente a quien puede escribir en él (firmas) llega con el RBAC del Bloque 3.
+
+Almacenes: `MemoryCheckpointStore` y `LocalCheckpointStore` (`.datakern/checkpoints/` cuando se
+usa `repo.engine()` o `datakern.run(dag)`).
+
+### Registros de ejecución y linaje (`core/runs.py`)
+
+Cada ejecución escribe `.datakern/runs/<execution_id>.json` con, por nodo: estado
+(`computed`/`cached`/`seeded`/`failed`), clave, hash del código, hashes de entrada y de salida y
+duración, más un `record_sha256`. Encadenar hashes de salida con hashes de entrada da el linaje
+completo (`RunRecord.lineage_of(nodo)`).
+
+## CLI, CI/CD y empaquetado
+
+`datakern` (o `python -m datakern`) expone, con códigos de salida pensados para CI
+(`0` ok, `1` chequeo fallido, `2` error de uso):
+
+| Comando | Uso |
+| :--- | :--- |
+| `validate CONTRATO DATOS` | valida `.json`, `.jsonl`/`.ndjson` o `.csv` (con coerción de tipos por esquema) |
+| `certify CONTRATO DATOS -o M` | valida y emite manifiesto |
+| `verify MANIFIESTO DATOS` | comprueba datos contra un manifiesto |
+| `lint-contracts RUTAS…` | contratos parseables; un mismo `id@versión` nunca con dos definiciones |
+| `fsck` | integridad del object store + cada manifiesto embebido contra sus datos |
+| `log`, `runs` | historial de commits y de ejecuciones (linaje) |
+
+La CI (`.github/workflows/ci.yml`) tiene tres jobs: tests en Python 3.10–3.13 (ruff, mypy
+estricto, pytest), **contratos y linaje** (lint estricto, certify/verify del dataset de referencia,
+suite adversaria, manifiestos como artefactos) y **paquete reproducible**.
+
+**Empaquetado determinista** (`tools/reproducible_build.py`): construye wheel y sdist desde una
+copia limpia de los archivos versionados en git, en un virtualenv aislado con el backend fijado
+y verificado por hash (`tools/build-requirements.txt`), y normaliza los archivos (orden de
+entradas, timestamps = `SOURCE_DATE_EPOCH` del último commit, permisos, cabecera gzip). `--check`
+construye dos veces y exige bytes idénticos. Emite `SHA256SUMS` y `build-manifest.json`.
 
 ## Pendiente por bloque
 
 | Bloque | Fechas | Alcance |
 | :--- | :--- | :--- |
 | 1 | 10–24 dic | ✅ paquete base, contratos, manifiestos, estado Git, interfaces por rol |
-| 2 | 26–31 dic | checkpoints por nodo y reanudación selectiva, CI/CD de linaje, empaquetado determinista |
+| 2 | 26–31 dic | ✅ checkpoints por nodo y reanudación selectiva, registros de linaje, CLI, CI/CD de contratos y linaje, empaquetado determinista |
 | 3 | 2–24 ene | ejecutores contenedor/serverless, transporte WebSocket, RBAC completo y ramas protegidas, prototipo integrado |
 | 4 | febrero | baterías de estrés y caos, benchmarks, documentación, lanzamiento |
