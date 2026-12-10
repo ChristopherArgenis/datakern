@@ -1,0 +1,150 @@
+"""Exception hierarchy for datakern.
+
+Every error raised intentionally by datakern derives from :class:`DatakernError`,
+so callers can catch the whole family with a single ``except`` clause.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:  # pragma: no cover
+    from datakern.contracts.validator import ValidationReport
+
+
+class DatakernError(Exception):
+    """Base class for every datakern error."""
+
+
+# --------------------------------------------------------------------------- #
+# Serialization
+# --------------------------------------------------------------------------- #
+class SerializationError(DatakernError, TypeError):
+    """A value cannot be canonically serialized (and therefore hashed)."""
+
+
+# --------------------------------------------------------------------------- #
+# Contracts & manifests
+# --------------------------------------------------------------------------- #
+class ContractError(DatakernError):
+    """Base class for data-contract errors."""
+
+
+class ContractDefinitionError(ContractError, ValueError):
+    """A contract, schema or field definition is malformed."""
+
+
+class ContractViolationError(ContractError):
+    """Data does not satisfy a contract."""
+
+    def __init__(self, message: str, report: ValidationReport | None = None) -> None:
+        super().__init__(message)
+        self.report = report
+
+
+class ManifestIntegrityError(ContractError):
+    """A manifest does not match the data or was tampered with."""
+
+
+# --------------------------------------------------------------------------- #
+# Git-like state
+# --------------------------------------------------------------------------- #
+class StateError(DatakernError):
+    """Base class for state-repository errors."""
+
+
+class RepositoryNotFoundError(StateError, FileNotFoundError):
+    """No datakern repository exists at (or above) the given path."""
+
+
+class ObjectNotFoundError(StateError, KeyError):
+    """An object id is unknown to the object store."""
+
+
+class ObjectIntegrityError(StateError):
+    """A stored object's content does not match its content address."""
+
+
+class RefNotFoundError(StateError, KeyError):
+    """A branch, commit id or revision expression cannot be resolved."""
+
+
+class RefExistsError(StateError):
+    """A branch with that name already exists."""
+
+
+class DirtyStateError(StateError):
+    """The operation requires an empty staging area."""
+
+
+class NothingToCommitError(StateError):
+    """A commit would not change the tree."""
+
+
+class ConcurrentUpdateError(StateError):
+    """A reference was moved by another writer during an update."""
+
+
+class LockTimeoutError(StateError, TimeoutError):
+    """The repository lock could not be acquired in time."""
+
+
+# --------------------------------------------------------------------------- #
+# Governance
+# --------------------------------------------------------------------------- #
+class PermissionDeniedError(DatakernError, PermissionError):
+    """The acting principal lacks a required permission."""
+
+    def __init__(self, message: str, *, principal: Any = None, permission: Any = None) -> None:
+        super().__init__(message)
+        self.principal = principal
+        self.permission = permission
+
+
+class PolicyError(DatakernError, ValueError):
+    """An RBAC policy definition is malformed."""
+
+
+# --------------------------------------------------------------------------- #
+# Orchestration
+# --------------------------------------------------------------------------- #
+class DAGError(DatakernError):
+    """A pipeline graph is malformed."""
+
+
+class CycleError(DAGError):
+    """The pipeline graph contains a cycle."""
+
+
+class NodeExecutionError(DAGError):
+    """A pipeline node raised while executing."""
+
+    def __init__(self, node: str, cause: BaseException) -> None:
+        super().__init__(f"node {node!r} failed: {cause!r}")
+        self.node = node
+        self.cause = cause
+
+
+__all__ = [
+    "ConcurrentUpdateError",
+    "ContractDefinitionError",
+    "ContractError",
+    "ContractViolationError",
+    "CycleError",
+    "DAGError",
+    "DatakernError",
+    "DirtyStateError",
+    "LockTimeoutError",
+    "ManifestIntegrityError",
+    "NodeExecutionError",
+    "NothingToCommitError",
+    "ObjectIntegrityError",
+    "ObjectNotFoundError",
+    "PermissionDeniedError",
+    "PolicyError",
+    "RefExistsError",
+    "RefNotFoundError",
+    "RepositoryNotFoundError",
+    "SerializationError",
+    "StateError",
+]

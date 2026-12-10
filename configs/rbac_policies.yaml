@@ -1,0 +1,43 @@
+# Default RBAC policy (section 4, "Gobernanza y Control de Acceso por Roles").
+# Deny by default: anything not listed is forbidden. Unknown roles or
+# permissions make the policy fail to load instead of being ignored.
+roles:
+  data_engineer:
+    description: Base contracts, DDL, heavy distributed compute, ingestion pipelines.
+    permissions:
+      - schema:read
+      - contract:create
+      - contract:mutate
+      - ddl:manage
+      - data:read
+      - data:write
+      - state:commit
+      - state:branch
+      - compute:interactive
+      - compute:distributed
+      - deploy:ingestion
+  data_analyst:
+    description: Schema exploration, aggregated views, reporting manifests and dashboards.
+    permissions:
+      - schema:read
+      - view:derive
+      - data:read
+      - state:commit
+      - state:branch
+      - compute:interactive
+      - deploy:reporting
+  data_scientist:
+    description: Data consumption, inference contracts, training/HPO, staging registry.
+    permissions:
+      - schema:read
+      - data:read
+      - contract:register_inference
+      - state:commit
+      - state:branch
+      - compute:interactive
+      - model:train
+      - model:tune
+      - model:register_staging
+  platform_admin:
+    description: Policies, audit, security, quotas, production promotion and rollback.
+    permissions: ["*"]
