@@ -1,6 +1,12 @@
 # Default RBAC policy (section 4, "Gobernanza y Control de Acceso por Roles").
 # Deny by default: anything not listed is forbidden. Unknown roles or
 # permissions make the policy fail to load instead of being ignored.
+
+# Writing to a protected branch is a production deployment: it needs
+# deploy:production, or deploy:ingestion (engineer ingestion) /
+# deploy:reporting (analyst views) for those specific operations.
+protected_branches: [main]
+
 roles:
   data_engineer:
     description: Base contracts, DDL, heavy distributed compute, ingestion pipelines.
@@ -15,6 +21,8 @@ roles:
       - state:branch
       - compute:interactive
       - compute:distributed
+      - compute:serverless
+      - telemetry:read
       - deploy:ingestion
   data_analyst:
     description: Schema exploration, aggregated views, reporting manifests and dashboards.
@@ -25,6 +33,7 @@ roles:
       - state:commit
       - state:branch
       - compute:interactive
+      - telemetry:read
       - deploy:reporting
   data_scientist:
     description: Data consumption, inference contracts, training/HPO, staging registry.
@@ -37,6 +46,8 @@ roles:
       - compute:interactive
       - model:train
       - model:tune
+      - compute:serverless
+      - telemetry:read
       - model:register_staging
   platform_admin:
     description: Policies, audit, security, quotas, production promotion and rollback.

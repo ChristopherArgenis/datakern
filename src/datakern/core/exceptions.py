@@ -127,12 +127,37 @@ class NodeExecutionError(DAGError):
         self.partial = partial
 
 
+class ComputeError(DatakernError):
+    """A compute target failed to run a task (infrastructure, not user code)."""
+
+
+class NotReferenceableError(ComputeError):
+    """A callable cannot be shipped to a remote target (not importable by name)."""
+
+
+class ComputeTimeoutError(ComputeError, TimeoutError):
+    """A remote task exceeded its time limit."""
+
+
+class RemoteExecutionError(ComputeError):
+    """User code raised inside a remote target."""
+
+    def __init__(self, message: str, *, remote_type: str | None = None, remote_traceback: str | None = None):
+        super().__init__(message)
+        self.remote_type = remote_type
+        self.remote_traceback = remote_traceback
+
+
 class CheckpointError(DAGError):
     """A node output cannot be checkpointed or a checkpoint is unusable."""
 
 
 __all__ = [
     "CheckpointError",
+    "ComputeError",
+    "ComputeTimeoutError",
+    "NotReferenceableError",
+    "RemoteExecutionError",
     "ConcurrentUpdateError",
     "ContractDefinitionError",
     "ContractError",

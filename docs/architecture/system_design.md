@@ -9,10 +9,10 @@ Este documento describe cómo está implementado el código hoy y qué falta por
 import datakern                      -> API superior (src/datakern/__init__.py)
 ├── contracts/   Capa 1: tipos, esquemas, contratos, validador, manifiestos
 ├── state/       Motor de estados tipo Git (object store, commits, ramas, diff, rollback)
-├── roles/       RBAC + workspaces por rol (ingeniería, analítica, ciencia)
+├── roles/       RBAC, tokens firmados, ramas protegidas, auditoría, workspaces por rol
 ├── core/        Orquestador DAG, checkpoints, registros de ejecución, scheduler, engine, excepciones
-├── telemetry/   Ring buffer, framing binario/JSON, servidor WebSocket (Bloque 3)
-└── deploy/      Router híbrido contenedor/serverless y targets (Bloque 3)
+├── telemetry/   Ring buffer, framing binario/JSON, servidor WebSocket autenticado
+└── deploy/      Router híbrido, worker, targets proceso/contenedor/serverless, HybridExecutor
 ```
 
 Regla de dependencias (sin ciclos): `core.exceptions` ← `_canonical` ← `contracts` ← `state` ← `roles`.
@@ -73,13 +73,33 @@ Denegación por defecto. Una política es un mapeo rol → permisos; roles o per
 desconocidos hacen fallar la carga (un error tipográfico nunca amplía el acceso).
 El principal activo vive en una `ContextVar`, así que no se filtra entre hilos ni tareas
 asyncio. Los workspaces (`DataEngineerWorkspace`, `DataAnalystWorkspace`,
-`DataScientistWorkspace`) comprueban permisos antes de tocar el repositorio.
+`DataScientistWorkspace`, `PlatformAdminWorkspace`) comprueban permisos antes de tocar el
+repositorio.
+
+* **Ramas protegidas** (`protected_branches`, por defecto `main`): escribir en ellas es un
+  despliegue y exige, además de `state:commit`, un permiso de despliegue: `deploy:ingestion`
+  (ingeniería), `deploy:reporting` (vistas analíticas) o `deploy:production`. El commit se hace
+  con `expected_branch`: si HEAD cambió de rama entre la comprobación y la escritura, falla.
+* **Promoción** (`PlatformAdminWorkspace.promote`): sólo *fast-forward* (nunca reescribe la
+  historia de producción); con `require_manifests=True` exige que todo dataset nuevo o cambiado
+  tenga manifiesto y que éste siga coincidiendo con los datos. `rollback` exige
+  `deploy:rollback`.
+* **Auditoría**: cada decisión (concedida o denegada) se añade a `.datakern/audit.log` (JSONL).
+  Cada entrada lleva `prev` = SHA-256 de la línea anterior; `audit_log(verify=True)` detecta
+  ediciones, borrados o reordenamientos. Limitación: la cadena no está firmada, así que quien
+  pueda reescribir el archivo entero puede regenerarla (anclar la cabeza fuera del repo: Bloque 4).
+* **Tokens** (`roles/tokens.py`): `HMAC-SHA256` sobre un payload JSON (`sub`, `roles`, `iat`,
+  `exp`, `aud`, `jti`) con secreto ≥ 32 bytes, comparación en tiempo constante, audiencia
+  obligatoria por servicio (`datakern-telemetry`, `datakern-serverless`) y re-validación de roles.
 
 ## Orquestación (`datakern/core`)
 
 `DAG` valida nombres, dependencias y ciclos (stdlib `graphlib`), calcula niveles paralelos,
 ancestros/descendientes, subgrafos mínimos y el camino crítico (`critical_path`). `Engine.run`
-ejecuta el plan por etapas sobre un `Executor` (`LocalExecutor` o `ThreadExecutor`).
+ejecuta el plan por etapas sobre un `Executor` (`LocalExecutor`, `ThreadExecutor` o
+`HybridExecutor`, ver *Infraestructura híbrida*). Con `telemetry=` (p. ej. un `TelemetryStream`)
+emite eventos `run_started`, `node_started`, `node_cached`, `node_finished` (duración y target),
+`node_failed` y `run_finished`; un fallo de telemetría nunca afecta a la ejecución.
 
 ### Checkpoints y reanudación selectiva (`core/checkpoint.py`)
 
@@ -104,7 +124,8 @@ key = SHA-256(nombre, fingerprint del código, version, hashes de las salidas de
   (objetos arbitrarios; sólo con almacenes confiables). El códec lo decide el nodo, nunca el
   archivo almacenado, y al restaurar se verifica el hash del payload: un checkpoint alterado se
   descarta y el nodo se recalcula. El almacén garantiza **integridad** (corrupción); la
-  **autenticidad** frente a quien puede escribir en él (firmas) llega con el RBAC del Bloque 3.
+  **autenticidad** frente a quien puede escribir en él (firmas) no está cubierta todavía: con el
+  códec `pickle`, el almacén debe ser tan confiable como el código.
 
 Almacenes: `MemoryCheckpointStore` y `LocalCheckpointStore` (`.datakern/checkpoints/` cuando se
 usa `repo.engine()` o `datakern.run(dag)`).
@@ -115,6 +136,62 @@ Cada ejecución escribe `.datakern/runs/<execution_id>.json` con, por nodo: esta
 (`computed`/`cached`/`seeded`/`failed`), clave, hash del código, hashes de entrada y de salida y
 duración, más un `record_sha256`. Encadenar hashes de salida con hashes de entrada da el linaje
 completo (`RunRecord.lineage_of(nodo)`).
+
+## Infraestructura híbrida (`datakern/deploy`)
+
+Ubicación de cada nodo (`HybridExecutor.place`), por orden:
+
+1. `resources={"target": "local" | "container" | "serverless"}` fuerza el destino.
+2. Cualquier clave de `ResourceProfile` (`gpu`, `memory_mb`, `stateful`, `streaming`,
+   `expected_duration_s`, `invocations_per_hour`, `latency_sensitive`) pasa por la matriz de
+   decisión `route()`.
+3. Si no, local (pool de hilos). Un nodo enviado a un target no configurado falla: un trabajo
+   con GPU nunca cae silenciosamente en un portátil.
+
+Las funciones remotas viajan **por referencia** (`modulo:qualname`, `callable_ref`), nunca como
+pickle de código: deben estar definidas a nivel de módulo (lambdas y closures se rechazan). El
+lado remoto sólo importa módulos de una **lista blanca** (prefijos), rechaza nombres privados
+(`_x`) y exige que el objeto sea una función *definida* en ese módulo (`os.system` o un
+`hybrid_nodes.os.system` re-exportado no pasan).
+
+| Target | Aislamiento | Transporte | Códecs |
+| :--- | :--- | :--- | :--- |
+| `ProcessTarget` | intérprete nuevo, entorno mínimo | directorio de tarea | json, pickle |
+| `ContainerTarget` | Docker/Podman: `--network none`, `--read-only`, `--cap-drop ALL`, `no-new-privileges`, usuario no-root (root → 65534), código montado `ro`; `docker kill` al expirar | directorio de tarea | json, pickle |
+| `ServerlessTarget` | proveedor FaaS (`LocalServerlessProvider` emulado, `HttpServerlessProvider`, `lambda_handler`) | `datakern.invoke/1` (JSON) | sólo json |
+
+*Protocolo de directorio* (`deploy/worker.py`): `task.json` + `inputs.bin` → `result.json` +
+`output.bin`; el host verifica `output_sha256`. Los errores remotos se re-lanzan como
+`RemoteExecutionError` con tipo y traceback remotos; el tiempo límite como
+`ComputeTimeoutError`.
+
+*Emulador serverless*: arranques en frío (`cold_start_s`), instancias calientes reutilizables,
+escala a cero tras `idle_timeout_s`, concurrencia máxima (`on_throttle="wait"|"error"`), timeout
+por invocación y métricas (`invocations`, `cold_starts`, `throttles`, `timeouts`,
+`peak_concurrency`). *Gateway HTTP* (`serve_gateway`): token con audiencia `datakern-serverless`
+y permiso `compute:serverless`; 401/403/413/400 según el caso; cuerpo ≤ 16 MiB.
+
+Los nodos remotos usan checkpoints y linaje igual que los locales; el `RunRecord` guarda además
+`placement` (target, imagen/función, motivos de la decisión, arranque en frío).
+
+`Dockerfile`: imagen del worker sobre `python:3.12-slim` fijada por digest, sin `pip install`,
+usuario 65534. Para no montar código del host: imagen derivada con los módulos del pipeline y
+`ContainerTarget(image=..., mount_code=False, allowed_modules=[...])`.
+
+## Telemetría (`datakern/telemetry`)
+
+Productores → `TelemetryStream.emit` (binario) / `emit_event` (JSON, `kind=1`) → `RingBuffer`
+(O(1), nunca bloquea; si está lleno se sobrescribe lo más antiguo). `TelemetryServer` corre su
+propio bucle asyncio en un hilo y sólo **lee** los buffers:
+
+* `ws://host:port/streams/<nombre>`; eventos → mensajes de texto JSON (con `seq`), el resto →
+  mensajes binarios con el frame datakern íntegro.
+* Un cliente lento pierde los frames más viejos y recibe `{"event": "dropped", "count": n}`;
+  el productor no se entera.
+* Autenticación: `Authorization: Bearer <token>` o, para navegadores, primer mensaje
+  `{"token": ...}` en `auth_timeout_s`. Audiencia `datakern-telemetry` + `telemetry:read`.
+  Cierres: 4401 token inválido, 4403 sin permiso, 4404 stream desconocido, 4429 demasiados
+  clientes. Sin secreto el servidor no arranca salvo `insecure_no_auth=True` explícito.
 
 ## CLI, CI/CD y empaquetado
 
@@ -146,5 +223,5 @@ construye dos veces y exige bytes idénticos. Emite `SHA256SUMS` y `build-manife
 | :--- | :--- | :--- |
 | 1 | 10–24 dic | ✅ paquete base, contratos, manifiestos, estado Git, interfaces por rol |
 | 2 | 26–31 dic | ✅ checkpoints por nodo y reanudación selectiva, registros de linaje, CLI, CI/CD de contratos y linaje, empaquetado determinista |
-| 3 | 2–24 ene | ejecutores contenedor/serverless, transporte WebSocket, RBAC completo y ramas protegidas, prototipo integrado |
+| 3 | 2–24 ene | ✅ ejecutores proceso/contenedor/serverless + `HybridExecutor`, transporte WebSocket autenticado, tokens, ramas protegidas, promoción y auditoría encadenada, prototipo integrado (`examples/prototype.py`) |
 | 4 | febrero | baterías de estrés y caos, benchmarks, documentación, lanzamiento |

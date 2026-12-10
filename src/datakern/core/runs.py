@@ -39,6 +39,7 @@ class NodeRun:
     output_hash: str | None = None
     duration_s: float = 0.0
     error: str | None = None
+    placement: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -50,6 +51,7 @@ class NodeRun:
             "output_hash": self.output_hash,
             "duration_s": round(self.duration_s, 6),
             "error": self.error,
+            "placement": self.placement,
         }
 
     @classmethod
@@ -63,6 +65,7 @@ class NodeRun:
             output_hash=data.get("output_hash"),
             duration_s=float(data.get("duration_s", 0.0)),
             error=data.get("error"),
+            placement=data.get("placement"),
         )
 
 

@@ -100,5 +100,6 @@ class DataAnalystWorkspace(RoleWorkspace):
             message or f"view {name} derived from {source}",
             data={name: rows},
             include_staged=False,
+            deploy_permission=Permission.DEPLOY_REPORTING,
             metadata={"derived_from": source},
         )

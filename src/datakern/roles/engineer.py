@@ -59,6 +59,7 @@ class DataEngineerWorkspace(RoleWorkspace):
             message or f"ingest {name} ({contract.contract_id}@{contract.version})",
             snapshots={name: snap},
             include_staged=False,
+            deploy_permission=Permission.DEPLOY_INGESTION,
             metadata={
                 "manifest_sha256": snap.manifest.digest,
                 "execution_id": snap.manifest.lineage.execution_id,

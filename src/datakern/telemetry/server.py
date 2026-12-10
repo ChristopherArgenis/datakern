@@ -1,28 +1,215 @@
-"""WebSocket telemetry server (Bloque 3).
+"""WebSocket telemetry server.
 
-Interface is fixed now so pipelines can already emit into streams; the
-asyncio/``websockets`` transport is implemented in Bloque 3.
+Each registered :class:`~datakern.telemetry.streaming.TelemetryStream` is
+exposed at ``ws://host:port/streams/<name>``. The server runs its own asyncio
+loop in a background thread and only *reads* ring buffers, so producers are
+never slowed down by clients: a client that falls behind loses the oldest
+frames and is told how many (``{"event": "dropped", "count": n}``).
+
+Wire format sent to clients:
+
+* event frames (kind 1) → WebSocket **text** messages: the event JSON plus ``seq``;
+* every other frame → WebSocket **binary** messages, the raw datakern frame
+  (see :mod:`datakern.telemetry.serializers`).
+
+Authentication: a token from :func:`datakern.roles.tokens.issue_token` with
+audience ``datakern-telemetry`` whose principal holds ``telemetry:read``.
+It is sent as ``Authorization: Bearer <token>`` or, for browsers (which cannot
+set headers on WebSockets), as the first message ``{"token": "..."}`` within
+``auth_timeout_s``. Running without authentication requires the explicit
+``insecure_no_auth=True`` flag.
 """
 
 from __future__ import annotations
 
-from datakern.telemetry.streaming import TelemetryStream
+import asyncio
+import json
+import logging
+import threading
+from typing import Any
+
+from datakern.core.exceptions import PermissionDeniedError
+from datakern.telemetry.serializers import decode_frame
+from datakern.telemetry.streaming import KIND_EVENT, TelemetryStream
+
+logger = logging.getLogger("datakern.telemetry")
+
+TELEMETRY_AUDIENCE = "datakern-telemetry"
+_PATH_PREFIX = "/streams/"
+# WebSocket close codes (4000-4999 are application-defined).
+CLOSE_UNAUTHORIZED = 4401
+CLOSE_FORBIDDEN = 4403
+CLOSE_NOT_FOUND = 4404
+CLOSE_OVERLOADED = 4429
 
 
 class TelemetryServer:
-    def __init__(self, host: str = "127.0.0.1", port: int = 8765) -> None:
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 8765,
+        *,
+        secret: bytes | None = None,
+        policy: Any = None,
+        insecure_no_auth: bool = False,
+        poll_interval_s: float = 0.02,
+        auth_timeout_s: float = 5.0,
+        max_clients: int = 64,
+        replay: bool = False,
+    ) -> None:
+        if secret is None and not insecure_no_auth:
+            raise ValueError("pass secret=... (see roles.tokens) or insecure_no_auth=True explicitly")
         self.host = host
         self.port = port
+        self.secret = secret
+        self.policy = policy
+        self.poll_interval_s = poll_interval_s
+        self.auth_timeout_s = auth_timeout_s
+        self.max_clients = max_clients
+        #: When True, new clients first receive whatever is still in the buffer.
+        self.replay = replay
         self.streams: dict[str, TelemetryStream] = {}
+        self._clients = 0
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
+        self._stop: asyncio.Event | None = None
+        self._ready = threading.Event()
+        self._startup_error: BaseException | None = None
 
-    def register(self, stream: TelemetryStream) -> None:
+    # ------------------------------------------------------------------ #
+    def register(self, stream: TelemetryStream) -> TelemetryStream:
         if stream.name in self.streams:
             raise ValueError(f"stream {stream.name!r} already registered")
         self.streams[stream.name] = stream
+        return stream
 
-    async def serve(self) -> None:  # pragma: no cover - Bloque 3
+    @property
+    def url(self) -> str:
+        return f"ws://{self.host}:{self.port}"
+
+    # ------------------------------------------------------------------ #
+    def _authorize(self, token: str | None) -> None:
+        if self.secret is None:
+            return
+        from datakern.roles.rbac import Permission, Policy
+        from datakern.roles.tokens import InvalidTokenError, verify_token
+
+        if not token:
+            raise InvalidTokenError("missing token")
+        principal = verify_token(token, self.secret, audience=TELEMETRY_AUDIENCE)
+        (self.policy or Policy.default()).check(principal, Permission.TELEMETRY_READ)
+
+    async def _authenticate(self, ws: Any) -> None:
+        header = ws.request.headers.get("Authorization", "")
+        token: str | None = header.removeprefix("Bearer ").strip() or None
+        if token is None and self.secret is not None:
+            try:
+                first = await asyncio.wait_for(ws.recv(), timeout=self.auth_timeout_s)
+                message = json.loads(first)
+                token = message.get("token") if isinstance(message, dict) else None
+            except (asyncio.TimeoutError, ValueError, TypeError):
+                token = None
+        self._authorize(token if isinstance(token, str) else None)
+
+    async def _handler(self, ws: Any) -> None:
+        from datakern.roles.tokens import InvalidTokenError
+
+        path = ws.request.path.split("?", 1)[0]
+        name = path[len(_PATH_PREFIX) :] if path.startswith(_PATH_PREFIX) else None
         try:
-            import websockets  # noqa: F401
+            await self._authenticate(ws)
+        except InvalidTokenError:
+            await ws.close(CLOSE_UNAUTHORIZED, "invalid or missing token")
+            return
+        except PermissionDeniedError:
+            await ws.close(CLOSE_FORBIDDEN, "telemetry:read required")
+            return
+        stream = self.streams.get(name or "")
+        if stream is None:
+            await ws.close(CLOSE_NOT_FOUND, "unknown stream")
+            return
+        if self._clients >= self.max_clients:
+            await ws.close(CLOSE_OVERLOADED, "too many clients")
+            return
+        self._clients += 1
+        try:
+            await self._pump(ws, stream)
+        finally:
+            self._clients -= 1
+
+    async def _pump(self, ws: Any, stream: TelemetryStream) -> None:
+        import websockets
+        from websockets.protocol import State
+
+        start = stream.buffer.next_seq - stream.buffer.capacity if self.replay else None
+        sub = stream.subscribe(max(start, 0) if start is not None else None)
+        await ws.send(json.dumps({"event": "subscribed", "stream": stream.name, "seq": sub.seq}))
+        reported_drops = 0
+        assert self._stop is not None
+        try:
+            while not self._stop.is_set() and ws.state is State.OPEN:
+                frames = sub.poll()
+                if sub.dropped > reported_drops:
+                    await ws.send(json.dumps({"event": "dropped", "count": sub.dropped - reported_drops}))
+                    reported_drops = sub.dropped
+                for raw in frames:
+                    frame = decode_frame(raw)
+                    if frame.kind == KIND_EVENT:
+                        event = json.loads(frame.payload)
+                        event["seq"] = frame.seq
+                        await ws.send(json.dumps(event, separators=(",", ":")))
+                    else:
+                        await ws.send(raw)
+                if not frames:
+                    await asyncio.sleep(self.poll_interval_s)
+        except websockets.ConnectionClosed:
+            return
+
+    # ------------------------------------------------------------------ #
+    async def serve(self) -> None:
+        """Serve until :meth:`stop` is called (run inside your own event loop)."""
+        try:
+            from websockets.asyncio.server import serve
         except ImportError as exc:
             raise RuntimeError("install datakern[telemetry] to serve WebSockets") from exc
-        raise NotImplementedError("WebSocket transport lands in Bloque 3 (2-24 Jan)")
+        self._stop = asyncio.Event()
+        self._loop = asyncio.get_running_loop()
+        async with serve(self._handler, self.host, self.port, max_size=64 * 1024) as server:
+            sockets = list(server.sockets)
+            if sockets:
+                self.port = sockets[0].getsockname()[1]
+            self._ready.set()
+            await self._stop.wait()
+
+    def start(self, timeout_s: float = 10.0) -> TelemetryServer:
+        """Start serving in a daemon thread; ``port=0`` picks a free port (see :attr:`url`)."""
+        if self._thread is not None:
+            raise RuntimeError("server already started")
+
+        def run() -> None:
+            try:
+                asyncio.run(self.serve())
+            except BaseException as exc:  # pragma: no cover - surfaced through start()
+                self._startup_error = exc
+                self._ready.set()
+
+        self._thread = threading.Thread(target=run, name="datakern-telemetry", daemon=True)
+        self._thread.start()
+        if not self._ready.wait(timeout_s):
+            raise RuntimeError("telemetry server did not start in time")
+        if self._startup_error is not None:
+            raise RuntimeError(f"telemetry server failed: {self._startup_error}") from self._startup_error
+        return self
+
+    def stop(self, timeout_s: float = 10.0) -> None:
+        if self._loop is not None and self._stop is not None:
+            self._loop.call_soon_threadsafe(self._stop.set)
+        if self._thread is not None:
+            self._thread.join(timeout_s)
+            self._thread = None
+
+    def __enter__(self) -> TelemetryServer:
+        return self.start()
+
+    def __exit__(self, *exc: object) -> None:
+        self.stop()

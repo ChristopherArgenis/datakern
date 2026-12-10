@@ -95,27 +95,41 @@ class Engine:
         *,
         checkpoints: CheckpointStore | None = None,
         runs: LocalRunStore | None = None,
+        telemetry: Any = None,
     ) -> None:
         self.executor = executor or LocalExecutor()
         self.checkpoints = checkpoints
         self.runs = runs
+        #: Anything with ``emit_event(name, **fields)`` (e.g. a TelemetryStream).
+        self.telemetry = telemetry
+        self._current_run: str | None = None
         # Weak keys: ids of collected functions are recycled, so never cache by id().
         self._code_hashes: weakref.WeakKeyDictionary[Any, str] = weakref.WeakKeyDictionary()
 
+    def _emit(self, event: str, **fields: Any) -> None:
+        """Publish a lifecycle event; telemetry problems never affect execution."""
+        if self.telemetry is None:
+            return
+        try:
+            self.telemetry.emit_event(event, execution_id=self._current_run, **fields)
+        except Exception as exc:  # pragma: no cover - defensive
+            logger.debug("telemetry emit failed: %s", exc)
+
     @classmethod
-    def local(cls, root: str | Path, executor: Executor | None = None) -> Engine:
+    def local(cls, root: str | Path, executor: Executor | None = None, **kwargs: Any) -> Engine:
         """Engine persisting checkpoints and run records under ``root``."""
         base = Path(root)
         return cls(
             executor,
+            **kwargs,
             checkpoints=LocalCheckpointStore(base / "checkpoints"),
             runs=LocalRunStore(base / "runs"),
         )
 
     @classmethod
-    def for_repository(cls, repo: Repository, executor: Executor | None = None) -> Engine:
+    def for_repository(cls, repo: Repository, executor: Executor | None = None, **kwargs: Any) -> Engine:
         """Engine storing checkpoints and runs inside a state repository (``.datakern/``)."""
-        return cls.local(repo.dir, executor)
+        return cls.local(repo.dir, executor, **kwargs)
 
     # ------------------------------------------------------------------ #
     def _code_hash(self, node: Node) -> str:
@@ -176,6 +190,8 @@ class Engine:
             hashes[name], _ = self._identity(value, "json", f"{exec_id}:{name}")
             record.nodes[name] = NodeRun(name, SEEDED, output_hash=hashes[name])
 
+        self._current_run = exec_id
+        self._emit("run_started", dag=dag.name, nodes=len(graph), stages=len(execution_plan.stages))
         try:
             for stage in execution_plan.stages:
                 self._run_stage(graph, stage, result, hashes, forced, use_checkpoints)
@@ -183,6 +199,13 @@ class Engine:
             record.finished_utc = _utc_now()
             if record.status == "running":
                 record.status = "succeeded"
+            self._emit(
+                "run_finished",
+                dag=dag.name,
+                status=record.status,
+                computed=len(record.computed),
+                cached=len(record.cached),
+            )
             if self.runs is not None:
                 try:
                     self.runs.save(record)
@@ -226,22 +249,41 @@ class Engine:
                     hashes[name] = run.output_hash = cp.output_hash
                     run.status = CACHED
                     result.order.append(name)
+                    self._emit("node_cached", node=name, key=key)
                     continue
 
             kwargs = {dep: result.outputs[dep] for dep in node.depends_on}
-            pending.append((node, run, self.executor.submit(_timed(node.fn), kwargs)))
+            submit_node = getattr(self.executor, "submit_node", None)
+            if submit_node is not None:  # placement-aware executor (e.g. HybridExecutor)
+                future = submit_node(node, kwargs)
+            else:
+                future = self.executor.submit(_timed(node.fn), kwargs)
+            self._emit("node_started", node=name, key=key)
+            pending.append((node, run, future))
 
         failures: list[tuple[str, BaseException]] = []
         for node, run, future in pending:
             try:
-                value, duration = future.result()
+                outcome = future.result()
+                if isinstance(outcome, tuple):
+                    value, duration = outcome
+                else:  # TaskOutcome from a placement-aware executor
+                    value, duration = outcome.value, outcome.duration_s
+                    run.placement = dict(outcome.placement)
             except Exception as exc:
                 run.status, run.error = FAILED, f"{type(exc).__name__}: {exc}"
                 failures.append((node.name, exc))
+                self._emit("node_failed", node=node.name, error=run.error)
                 continue
             result.outputs[node.name] = value
             result.durations[node.name] = run.duration_s = duration
             result.order.append(node.name)
+            self._emit(
+                "node_finished",
+                node=node.name,
+                duration_s=round(duration, 6),
+                target=(run.placement or {}).get("target", "local"),
+            )
             output_hash, payload = self._identity(value, node.codec, f"{result.execution_id}:{node.name}")
             hashes[node.name] = run.output_hash = output_hash
             if self.checkpoints is not None and node.checkpoint and not node.volatile:

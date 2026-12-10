@@ -56,6 +56,7 @@ from datakern.roles import (
     DataEngineerWorkspace,
     DataScientistWorkspace,
     Permission,
+    PlatformAdminWorkspace,
     Policy,
     Principal,
     Role,
@@ -131,7 +132,7 @@ def read(name: str, rev: str = "HEAD") -> list[dict[str, Any]]:
 
 def run(dag: DAG, **kwargs: Any) -> RunResult:
     """Run ``dag`` with checkpoints and lineage stored in the active repository."""
-    engine: Engine = repo().engine(kwargs.pop("executor", None))
+    engine: Engine = repo().engine(kwargs.pop("executor", None), telemetry=kwargs.pop("telemetry", None))
     return engine.run(dag, **kwargs)
 
 
@@ -159,6 +160,7 @@ __all__ = [
     "ManifestIntegrityError",
     "Permission",
     "PermissionDeniedError",
+    "PlatformAdminWorkspace",
     "Policy",
     "Principal",
     "Repository",

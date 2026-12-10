@@ -1,7 +1,7 @@
 """Execution planning and executors.
 
-Bloque 1 provides local executors. Container / serverless delegation plugs in
-here in Bloque 3 through the :class:`Executor` protocol.
+Local executors live here; process / container / serverless placement is
+provided by :class:`datakern.deploy.HybridExecutor` through the same protocol.
 """
 
 from __future__ import annotations

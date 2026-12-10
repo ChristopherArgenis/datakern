@@ -43,8 +43,11 @@ class Permission(str, Enum):
     # Compute
     COMPUTE_INTERACTIVE = "compute:interactive"
     COMPUTE_DISTRIBUTED = "compute:distributed"
+    COMPUTE_SERVERLESS = "compute:serverless"
     MODEL_TRAIN = "model:train"
     MODEL_TUNE = "model:tune"
+    # Observability
+    TELEMETRY_READ = "telemetry:read"
     # Deployment
     DEPLOY_INGESTION = "deploy:ingestion"
     DEPLOY_REPORTING = "deploy:reporting"
@@ -58,6 +61,9 @@ class Permission(str, Enum):
 
 
 P = Permission
+
+#: Branches whose history is production: writing to them needs a deploy permission.
+DEFAULT_PROTECTED_BRANCHES: tuple[str, ...] = ("main",)
 
 #: Default grants, mirroring the RBAC table of the specification (section 4).
 DEFAULT_GRANTS: dict[Role, frozenset[Permission]] = {
@@ -73,6 +79,8 @@ DEFAULT_GRANTS: dict[Role, frozenset[Permission]] = {
             P.STATE_BRANCH,
             P.COMPUTE_INTERACTIVE,
             P.COMPUTE_DISTRIBUTED,
+            P.COMPUTE_SERVERLESS,
+            P.TELEMETRY_READ,
             P.DEPLOY_INGESTION,
         }
     ),
@@ -84,6 +92,7 @@ DEFAULT_GRANTS: dict[Role, frozenset[Permission]] = {
             P.STATE_COMMIT,
             P.STATE_BRANCH,
             P.COMPUTE_INTERACTIVE,
+            P.TELEMETRY_READ,
             P.DEPLOY_REPORTING,
         }
     ),
@@ -97,6 +106,8 @@ DEFAULT_GRANTS: dict[Role, frozenset[Permission]] = {
             P.COMPUTE_INTERACTIVE,
             P.MODEL_TRAIN,
             P.MODEL_TUNE,
+            P.COMPUTE_SERVERLESS,
+            P.TELEMETRY_READ,
             P.MODEL_REGISTER_STAGING,
         }
     ),
@@ -137,7 +148,15 @@ class Principal:
 class Policy:
     """Immutable mapping of roles to granted permissions."""
 
-    def __init__(self, grants: Mapping[Role, Iterable[Permission]] | Mapping[str, Iterable[str]]) -> None:
+    def __init__(
+        self,
+        grants: Mapping[Role, Iterable[Permission]] | Mapping[str, Iterable[str]],
+        *,
+        protected_branches: Iterable[str] = DEFAULT_PROTECTED_BRANCHES,
+    ) -> None:
+        if isinstance(protected_branches, str):
+            raise PolicyError("protected_branches must be a list of branch names")
+        self.protected_branches = frozenset(protected_branches)
         built: dict[Role, frozenset[Permission]] = {}
         for role, perms in grants.items():
             if isinstance(perms, str):
@@ -158,6 +177,16 @@ class Policy:
         """Build from ``{"roles": {role: {"permissions": [...]}}}`` or ``{role: [...]}``."""
         if not isinstance(data, Mapping):
             raise PolicyError("policy must be a mapping")
+        unknown = set(data) - {"roles", "protected_branches"} if "roles" in data else set()
+        if unknown:
+            raise PolicyError(f"unknown policy keys: {sorted(unknown)}")
+        protected = (
+            data.get("protected_branches", DEFAULT_PROTECTED_BRANCHES)
+            if "roles" in data
+            else (DEFAULT_PROTECTED_BRANCHES)
+        )
+        if not isinstance(protected, (list, tuple)) or not all(isinstance(b, str) for b in protected):
+            raise PolicyError("protected_branches must be a list of branch names")
         roles = data.get("roles", data)
         if not isinstance(roles, Mapping):
             raise PolicyError("policy.roles must be a mapping")
@@ -168,7 +197,7 @@ class Policy:
             if not isinstance(spec, (list, tuple, set, frozenset)):
                 raise PolicyError(f"permissions for {role!r} must be a list")
             grants[role] = spec
-        return cls(grants)
+        return cls(grants, protected_branches=protected)
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> Policy:
@@ -198,12 +227,16 @@ class Policy:
                 f"{who} lacks permission {perm.value!r}", principal=principal, permission=perm
             )
 
+    def is_protected(self, branch: str | None) -> bool:
+        return branch is not None and branch in self.protected_branches
+
     def to_dict(self) -> dict[str, Any]:
         return {
+            "protected_branches": sorted(self.protected_branches),
             "roles": {
                 role.value: {"permissions": sorted(p.value for p in perms)}
                 for role, perms in sorted(self._grants.items(), key=lambda kv: kv[0].value)
-            }
+            },
         }
 
 

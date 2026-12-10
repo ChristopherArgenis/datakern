@@ -1,7 +1,8 @@
 """Data Scientist workspace: experiment branches and inference contracts (Layer 3).
 
-Bloque 1 defines the interfaces. Training pipelines, packaging and serving are
-delivered in Bloques 2-3 on top of these contracts.
+Training runs as ordinary DAG nodes (on GPUs/containers through
+:class:`datakern.deploy.HybridExecutor`); model packaging and serving build on
+these inference contracts.
 """
 
 from __future__ import annotations

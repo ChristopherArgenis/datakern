@@ -1,5 +1,6 @@
 """Governance (RBAC) and role-specific workspaces."""
 
+from datakern.roles.admin import PlatformAdminWorkspace
 from datakern.roles.analyst import DataAnalystWorkspace, derive
 from datakern.roles.engineer import DataEngineerWorkspace, IngestResult
 from datakern.roles.rbac import (
@@ -14,6 +15,7 @@ from datakern.roles.rbac import (
     requires,
 )
 from datakern.roles.scientist import DataScientistWorkspace, InferenceContract
+from datakern.roles.tokens import InvalidTokenError, generate_secret, issue_token, verify_token
 from datakern.roles.workspace import RoleWorkspace
 
 __all__ = [
@@ -23,7 +25,9 @@ __all__ = [
     "DataScientistWorkspace",
     "InferenceContract",
     "IngestResult",
+    "InvalidTokenError",
     "Permission",
+    "PlatformAdminWorkspace",
     "Policy",
     "Principal",
     "Role",
@@ -32,5 +36,8 @@ __all__ = [
     "active_policy",
     "current_principal",
     "derive",
+    "generate_secret",
+    "issue_token",
     "requires",
+    "verify_token",
 ]

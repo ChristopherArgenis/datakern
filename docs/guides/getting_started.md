@@ -117,3 +117,68 @@ datakern certify orders.contract.json orders.csv -o orders.manifest.json --upstr
 datakern verify orders.manifest.json orders.csv
 datakern fsck
 ```
+
+## 9. Ejecutar nodos en contenedores y serverless
+
+Las funciones que se ejecutan fuera del proceso se envían por referencia, así que deben vivir a
+nivel de módulo en un módulo importable (por ejemplo `orders_steps.py`):
+
+```python
+# orders_steps.py
+def revenue_by_status(paid):
+    out = {}
+    for r in paid:
+        out[r["status"]] = out.get(r["status"], 0) + r["amount"]
+    return out
+```
+
+```python
+import orders_steps
+from datakern.deploy import (ContainerTarget, HybridExecutor, LocalServerlessProvider,
+                             ProcessTarget, ServerlessTarget)
+
+dag.add("by_status", orders_steps.revenue_by_status, depends_on=["paid"],
+        resources={"target": "serverless"})
+
+container = ContainerTarget() if ContainerTarget.available() else ProcessTarget()
+executor = HybridExecutor(
+    container=container,
+    serverless=ServerlessTarget(LocalServerlessProvider(allowed_modules=["orders_steps"])),
+)
+result = dk.repo().engine(executor).run(dag)
+print(result.record.nodes["by_status"].placement)   # {'target': 'serverless', ...}
+```
+
+## 10. Telemetría en vivo
+
+```python
+from datakern.roles import generate_secret, issue_token
+from datakern.telemetry import TELEMETRY_AUDIENCE, TelemetryServer, TelemetryStream
+
+secret = generate_secret()
+server = TelemetryServer(port=8765, secret=secret)
+stream = server.register(TelemetryStream("pipeline"))
+token = issue_token(dk.Principal("bob", [dk.Role.DATA_ANALYST]), secret, audience=TELEMETRY_AUDIENCE)
+
+with server:                                  # ws://127.0.0.1:8765/streams/pipeline
+    dk.repo().engine(telemetry=stream).run(dag)
+```
+
+Un cliente envía `Authorization: Bearer <token>` (o, desde un navegador, el primer mensaje
+`{"token": "..."}`) y recibe eventos JSON (`run_started`, `node_finished`, …) y frames binarios.
+
+## 11. Promover a producción
+
+```python
+dk.branch("release_2", start="main", checkout=True)
+more = rows + [{"order_id": "ORD-2", "amount": 20.0, "status": "paid", "coupon": "WELCOME"}]
+eng.ingest("orders", more, contract, upstream_sources=["shop_db.orders"])   # certificado
+
+admin = dk.PlatformAdminWorkspace(repo, dk.Principal("root", [dk.Role.PLATFORM_ADMIN]))
+admin.promote("release_2", "main", require_manifests=True, reason="pedidos de diciembre")
+for entry in admin.audit_log():
+    print(entry["principal"], entry["action"], entry["decision"])
+```
+
+`promote` sólo avanza `main` si la rama de origen la contiene (fast-forward): una rama que
+divergió de producción se rechaza en lugar de sobrescribir su historia.

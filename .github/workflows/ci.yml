@@ -22,8 +22,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e ".[dev]"
-      - run: python -m ruff check src tests tools
-      - run: python -m ruff format --check src tests tools
+      - run: python -m ruff check src tests tools examples
+      - run: python -m ruff format --check src tests tools examples
       - run: python -m mypy
       - run: python -m pytest --cov=datakern --cov-report=term
 
@@ -52,6 +52,26 @@ jobs:
         with:
           name: lineage-manifests
           path: "*.manifest.json"
+
+  hybrid:
+    name: hybrid compute & telemetry
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[dev]"
+      - name: Build the worker image
+        run: docker build -t datakern-worker:ci .
+      - name: Worker image runs as non-root without network
+        run: |
+          docker run --rm --read-only --network none datakern-worker:ci \
+            python -c "import os, datakern; assert os.getuid() != 0; print(datakern.__version__)"
+      - name: Integration suite (Docker targets enabled)
+        run: python -m pytest tests/integration -m integration -v
+      - name: Functional prototype
+        run: PYTHONPATH=src python examples/prototype.py
 
   package:
     name: reproducible package

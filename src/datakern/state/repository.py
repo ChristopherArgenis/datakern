@@ -573,8 +573,14 @@ class Repository:
         author: str | None = None,
         metadata: Mapping[str, Any] | None = None,
         allow_empty: bool = False,
+        expected_branch: str | None = None,
     ) -> Commit:
         """Record the staged changes (plus ``data``) as a new commit on HEAD.
+
+        ``expected_branch`` makes the commit fail with
+        :class:`~datakern.core.exceptions.ConcurrentUpdateError` unless that
+        branch is still checked out when the commit is written (closes the
+        gap between an authorization check and the write).
 
         ``data`` maps dataset names to tabular data; ``contracts`` optionally
         maps the same names to contracts to validate and certify against.
@@ -601,6 +607,10 @@ class Repository:
 
         with self._lock():
             branch = self.current_branch()
+            if expected_branch is not None and branch != expected_branch:
+                raise ConcurrentUpdateError(
+                    f"expected to commit on {expected_branch!r} but HEAD is on {branch!r}"
+                )
             parent = self.head_commit_id()
             tree = dict(self.get_commit(parent).tree) if parent else {}
             staged = self._read_index() if include_staged else {}
@@ -675,6 +685,61 @@ class Repository:
                 raise RefNotFoundError(f"branch {name!r} does not exist")
             path.unlink()
 
+    def fast_forward(self, branch: str, rev: str, *, reason: str | None = None) -> str:
+        """Move ``branch`` forward to ``rev``; refuses anything but a fast-forward."""
+        with self._lock():
+            current = self._branch_tip(branch)
+            if current is None:
+                raise RefNotFoundError(f"branch {branch!r} does not exist")
+            target = self.resolve(rev)
+            if current == target:
+                return target
+            if not self.is_ancestor(current, target):
+                raise StateError(f"{rev} does not contain {branch!r} ({current[:12]}): not a fast-forward")
+            action = f"promote: {rev}" + (f" ({reason})" if reason else "")
+            self._set_ref(branch, target, expected=current, action=action)
+            return target
+
+    # ------------------------------------------------------------------ #
+    # audit trail
+    # ------------------------------------------------------------------ #
+    def audit(self, event: Mapping[str, Any]) -> dict[str, Any]:
+        """Append ``event`` to the hash-chained audit log and return the stored entry.
+
+        Each entry stores the SHA-256 of the previous line, so editing or
+        deleting any past entry breaks the chain (see :meth:`audit_log`).
+        """
+        path = self.dir / "audit.log"
+        with self._lock():
+            prev = "0" * 64
+            if path.exists():
+                with path.open("rb") as fh:
+                    lines = fh.read().splitlines()
+                if lines:
+                    prev = sha256_hex(lines[-1])
+            entry = {**dict(event), "at": utc_now(), "prev": prev}
+            line = json.dumps(entry, sort_keys=True, ensure_ascii=False, default=str)
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+        return entry
+
+    def audit_log(self, *, verify: bool = True) -> list[dict[str, Any]]:
+        """All audit entries, oldest first; raises if the hash chain is broken."""
+        path = self.dir / "audit.log"
+        if not path.exists():
+            return []
+        entries = []
+        prev = "0" * 64
+        for number, raw in enumerate(path.read_bytes().splitlines(), start=1):
+            entry = json.loads(raw)
+            if verify and entry.get("prev") != prev:
+                raise ObjectIntegrityError(f"audit log tampered with at entry {number}")
+            prev = sha256_hex(raw)
+            entries.append(entry)
+        return entries
+
     def rollback(self, to: str = "HEAD~1", *, branch: str | None = None, reason: str | None = None) -> str:
         """Move a branch pointer back to ``to`` (deterministic, history-preserving).
 
@@ -697,13 +762,13 @@ class Repository:
     # ------------------------------------------------------------------ #
     # orchestration
     # ------------------------------------------------------------------ #
-    def engine(self, executor: Any = None) -> Any:
+    def engine(self, executor: Any = None, **kwargs: Any) -> Any:
         """A :class:`~datakern.core.engine.Engine` that keeps checkpoints and
         run records inside this repository (``.datakern/checkpoints`` and
         ``.datakern/runs``)."""
         from datakern.core.engine import Engine
 
-        return Engine.for_repository(self, executor)
+        return Engine.for_repository(self, executor, **kwargs)
 
     def runs(self) -> list[Any]:
         """Run records of pipelines executed with :meth:`engine`, oldest first."""

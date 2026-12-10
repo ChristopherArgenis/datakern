@@ -1,6 +1,6 @@
 PYTHON ?= python3
 
-.PHONY: install dev test unit adversary lint format typecheck lint-contracts check dist dist-check clean
+.PHONY: install dev test unit integration adversary lint format typecheck lint-contracts check prototype worker-image dist dist-check clean
 
 install:
 	$(PYTHON) -m pip install -e .
@@ -14,15 +14,18 @@ test:
 unit:
 	$(PYTHON) -m pytest tests/unit
 
+integration:
+	$(PYTHON) -m pytest tests/integration -m integration
+
 adversary:
 	$(PYTHON) -m pytest tests/adversary -m adversary
 
 lint:
-	$(PYTHON) -m ruff check src tests
+	$(PYTHON) -m ruff check src tests tools examples
 
 format:
-	$(PYTHON) -m ruff format src tests
-	$(PYTHON) -m ruff check --fix src tests
+	$(PYTHON) -m ruff format src tests tools examples
+	$(PYTHON) -m ruff check --fix src tests tools examples
 
 typecheck:
 	$(PYTHON) -m mypy
@@ -31,6 +34,12 @@ lint-contracts:
 	$(PYTHON) -m datakern lint-contracts configs --strict
 
 check: lint typecheck lint-contracts test
+
+prototype:
+	PYTHONPATH=src $(PYTHON) examples/prototype.py
+
+worker-image:
+	docker build -t datakern-worker .
 
 dist:
 	$(PYTHON) tools/reproducible_build.py --out dist

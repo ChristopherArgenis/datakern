@@ -5,8 +5,10 @@ Implements the infrastructure decision matrix of section 5 of the spec.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, fields
 from enum import Enum
+from typing import Any
 
 
 class ComputeKind(str, Enum):
@@ -24,6 +26,13 @@ class ResourceProfile:
     invocations_per_hour: float = 1.0
     latency_sensitive: bool = False
 
+    @classmethod
+    def from_resources(cls, resources: Mapping[str, Any]) -> ResourceProfile | None:
+        """Profile from a node's ``resources``; ``None`` if it declares no profile keys."""
+        names = {f.name for f in fields(cls)}
+        declared = {k: v for k, v in resources.items() if k in names}
+        return cls(**declared) if declared else None
+
 
 @dataclass(frozen=True)
 class RoutingDecision:
@@ -31,7 +40,7 @@ class RoutingDecision:
     reasons: tuple[str, ...]
 
 
-# Typical FaaS limits; overridable per deployment in Bloque 3.
+# Typical FaaS limits (pass a custom ``router`` to HybridExecutor to change them).
 SERVERLESS_MAX_MEMORY_MB = 10_240
 SERVERLESS_MAX_DURATION_S = 900.0
 HOT_PATH_INVOCATIONS_PER_HOUR = 10_000.0

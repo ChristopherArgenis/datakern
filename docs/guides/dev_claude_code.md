@@ -23,7 +23,7 @@ Antes de publicar cambios de empaquetado: `make dist-check` (necesita red para i
 backend fijado en un virtualenv aislado).
 
 ```bash
-claude "Bloque 3: implementa TelemetryServer.serve con websockets, consumiendo \
-Subscription.poll sin bloquear al productor. Quita el skip de \
-tests/integration/test_telemetry_ws.py."
+claude "Bloque 4: añade a tests/adversary una batería de caos para TelemetryServer \
+(latencia y pérdida de paquetes con un proxy TCP) y mide p99 de entrega con \
+1 000 clientes; no cambies la API pública."
 ```

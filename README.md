@@ -54,11 +54,11 @@ dk.checkout("main")
 | :--- | :--- | :--- |
 | Capa 1 · Ingeniería & Contratos | `datakern.contracts` | ✅ Bloque 1 |
 | Motor de estados Git | `datakern.state` | ✅ Bloque 1 |
-| RBAC + interfaces por rol | `datakern.roles` | ✅ base (validación completa en Bloque 3) |
-| Orquestador DAG + checkpoints + linaje de ejecución | `datakern.core` | ✅ Bloque 2 (delegación remota en Bloque 3) |
+| RBAC, tokens, ramas protegidas, promoción y auditoría | `datakern.roles` | ✅ Bloque 3 |
+| Orquestador DAG + checkpoints + linaje de ejecución | `datakern.core` | ✅ Bloque 2 |
 | CLI para CI (`validate`, `certify`, `verify`, `lint-contracts`, `fsck`) | `datakern.cli` | ✅ Bloque 2 |
-| Telemetría WebSocket | `datakern.telemetry` | 🟡 ring buffer + framing (transporte en Bloque 3) |
-| Infraestructura híbrida | `datakern.deploy` | 🟡 router de decisión (ejecución en Bloque 3) |
+| Telemetría WebSocket autenticada | `datakern.telemetry` | ✅ Bloque 3 |
+| Infraestructura híbrida (proceso · Docker · serverless) | `datakern.deploy` | ✅ Bloque 3 |
 
 Más detalle en [`docs/architecture/system_design.md`](docs/architecture/system_design.md) y
 [`docs/architecture/data_contracts_spec.md`](docs/architecture/data_contracts_spec.md).
@@ -79,6 +79,43 @@ def active(raw):
 result = dk.run(dag)          # checkpoints y linaje en .datakern/
 result = dk.run(dag)          # todo se restaura: result.cached == ["raw", "active"]
 ```
+
+## Ejecución híbrida y telemetría en vivo
+
+```python
+import my_pipeline_steps as steps            # funciones a nivel de módulo
+from datakern.deploy import (ContainerTarget, HybridExecutor,
+                             LocalServerlessProvider, ServerlessTarget)
+from datakern.telemetry import TelemetryServer, TelemetryStream
+
+dag.add("features", steps.features, depends_on=["raw"],
+        resources={"invocations_per_hour": 120})     # matriz de decisión -> serverless
+dag.add("model", steps.train, depends_on=["features"],
+        resources={"gpu": True})                     # -> contenedor
+
+executor = HybridExecutor(
+    container=ContainerTarget("python:3.12-slim", gpus="all"),   # sin red, rootfs ro, no-root
+    serverless=ServerlessTarget(LocalServerlessProvider(allowed_modules=["my_pipeline_steps"])),
+)
+server = TelemetryServer(port=8765, secret=secret)   # ws://…/streams/pipeline, token obligatorio
+stream = server.register(TelemetryStream("pipeline"))
+with server:
+    dk.repo().engine(executor, telemetry=stream).run(dag)
+```
+
+Prototipo completo (ingesta certificada → pipeline híbrido → WebSocket → promoción a `main`
+con auditoría): `PYTHONPATH=src python examples/prototype.py`.
+
+## Gobierno
+
+```python
+admin = dk.PlatformAdminWorkspace(repo, dk.Principal("root", [dk.Role.PLATFORM_ADMIN]))
+admin.promote("dev", "main", require_manifests=True, reason="release 1")  # sólo fast-forward
+admin.audit_log(verify=True)            # cadena de hashes: detecta ediciones del log
+```
+
+`main` está protegida: escribir en ella exige un permiso de despliegue (`deploy:ingestion`,
+`deploy:reporting` o `deploy:production`). Toda decisión de acceso queda auditada.
 
 ## CLI
 

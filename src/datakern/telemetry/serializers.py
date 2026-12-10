@@ -2,7 +2,7 @@
 
 * Lifecycle events → JSON text frames.
 * Numeric / binary payloads → compact binary frames with a fixed header
-  (Bloque 3 adds Protocol Buffers / FlatBuffers codecs behind the same API).
+  (Protocol Buffers / FlatBuffers payloads can be carried inside the same frames).
 
 Binary frame layout (big-endian)::
 
