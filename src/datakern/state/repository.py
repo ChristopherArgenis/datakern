@@ -35,7 +35,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
-from datakern._canonical import canonical_bytes, decode_records, encode_records, sha256_hex
+from datakern._canonical import canonical_bytes, decode_records, denormalize, encode_records, sha256_hex
 from datakern._tabular import Records, column_names, to_records
 from datakern.contracts.manifest import build_manifest, utc_now
 from datakern.contracts.schema import Contract, Schema
@@ -86,8 +86,21 @@ def validate_dataset_name(name: str) -> str:
     return name
 
 
+try:  # POSIX advisory locks are released by the kernel when a process dies.
+    import fcntl as _fcntl
+
+    _HAVE_FLOCK = True
+except ImportError:  # pragma: no cover - Windows
+    _HAVE_FLOCK = False
+
+
 class _RepoLock:
-    """Re-entrant lock: per-process ``RLock`` + inter-process lock file."""
+    """Re-entrant lock: per-process ``RLock`` + inter-process lock file.
+
+    On POSIX the lock file carries an ``flock``: if the holder crashes (even
+    with SIGKILL) the kernel releases it immediately. Elsewhere the lock is the
+    existence of the file (``O_EXCL``), broken after ``stale_after`` seconds.
+    """
 
     # Shared per lock path so several Repository objects for the same
     # directory cooperate inside one process.
@@ -108,20 +121,55 @@ class _RepoLock:
             raise LockTimeoutError(f"could not acquire repository lock within {self.timeout}s")
         depth = getattr(self._local, "depth", 0)
         try:
-            if depth == 0:
-                self._acquire_file()
+            fd = self._acquire_file() if depth == 0 else None
             self._local.depth = depth + 1
             try:
                 yield
             finally:
                 self._local.depth = depth
                 if depth == 0:
+                    # Unlink while still holding the lock: waiters re-check the inode.
                     with contextlib.suppress(FileNotFoundError):
                         self.path.unlink()
+                    if fd is not None:
+                        os.close(fd)  # releases the flock
         finally:
             self._rlock.release()
 
-    def _acquire_file(self) -> None:
+    def _acquire_file(self) -> int | None:
+        if _HAVE_FLOCK:
+            return self._acquire_flock()
+        self._acquire_exclusive()
+        return None
+
+    def _acquire_flock(self) -> int:
+        deadline = time.monotonic() + self.timeout
+        delay = 0.001
+        while True:
+            fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o644)
+            try:
+                _fcntl.flock(fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+            except BlockingIOError:
+                os.close(fd)
+                if time.monotonic() >= deadline:
+                    raise LockTimeoutError(f"repository is locked by another process ({self.path})") from None
+                time.sleep(delay)
+                delay = min(delay * 2, 0.05)
+                continue
+            try:
+                # The previous holder may have unlinked the file we locked: only
+                # the inode currently at ``path`` counts.
+                same = os.fstat(fd).st_ino == os.stat(self.path).st_ino
+            except FileNotFoundError:
+                same = False
+            if not same:
+                os.close(fd)
+                continue
+            os.ftruncate(fd, 0)
+            os.write(fd, f"{os.getpid()}\n".encode())
+            return fd
+
+    def _acquire_exclusive(self) -> None:
         deadline = time.monotonic() + self.timeout
         delay = 0.001
         while True:
@@ -164,6 +212,27 @@ def _atomic_write(path: Path, data: bytes) -> None:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(tmp)
         raise
+
+
+def _last_line(path: Path, chunk: int = 8192) -> bytes:
+    """Last non-empty line of ``path`` (reads backwards: O(line), not O(file))."""
+    try:
+        fh = path.open("rb")
+    except FileNotFoundError:
+        return b""
+    with fh:
+        end = fh.seek(0, os.SEEK_END)
+        buf = b""
+        pos = end
+        while pos > 0:
+            step = min(chunk, pos)
+            pos -= step
+            fh.seek(pos)
+            buf = fh.read(step) + buf
+            stripped = buf.rstrip(b"\r\n")
+            if b"\n" in stripped:
+                return stripped.rsplit(b"\n", 1)[1]
+        return buf.rstrip(b"\r\n")
 
 
 def _default_author() -> str:
@@ -233,8 +302,13 @@ class Repository:
     def _write_object(self, kind: str, payload: bytes) -> str:
         object_id = sha256_hex(payload)
         path = self._object_path(object_id)
-        if not path.exists():
-            _atomic_write(path, zlib.compress(kind.encode() + b"\0" + payload))
+        if path.exists():
+            try:
+                self._read_object(object_id, kind)
+                return object_id  # deduplicated: identical content already stored
+            except (ObjectIntegrityError, OSError):
+                pass  # a corrupted or planted object is repaired by rewriting it
+        _atomic_write(path, zlib.compress(kind.encode() + b"\0" + payload))
         return object_id
 
     def _read_object(self, object_id: str, expected_kind: str | None = None) -> tuple[str, bytes]:
@@ -255,7 +329,9 @@ class Repository:
 
     def _read_json_object(self, object_id: str, kind: str) -> dict[str, Any]:
         _, payload = self._read_object(object_id, kind)
-        data: dict[str, Any] = json.loads(payload)
+        # Objects are written with the canonical encoding (tagged floats and
+        # datetimes, escaped "$" keys): decode it symmetrically.
+        data: dict[str, Any] = denormalize(json.loads(payload))
         return data
 
     def has_object(self, object_id: str) -> bool:
@@ -711,12 +787,8 @@ class Repository:
         """
         path = self.dir / "audit.log"
         with self._lock():
-            prev = "0" * 64
-            if path.exists():
-                with path.open("rb") as fh:
-                    lines = fh.read().splitlines()
-                if lines:
-                    prev = sha256_hex(lines[-1])
+            last = _last_line(path)
+            prev = sha256_hex(last) if last else "0" * 64
             entry = {**dict(event), "at": utc_now(), "prev": prev}
             line = json.dumps(entry, sort_keys=True, ensure_ascii=False, default=str)
             with path.open("a", encoding="utf-8") as fh:
@@ -725,19 +797,50 @@ class Repository:
                 os.fsync(fh.fileno())
         return entry
 
-    def audit_log(self, *, verify: bool = True) -> list[dict[str, Any]]:
-        """All audit entries, oldest first; raises if the hash chain is broken."""
+    def audit_head(self) -> tuple[int, str]:
+        """``(entry_count, sha256_of_last_entry)``: an anchor to keep outside the repository.
+
+        The hash chain detects edits, deletions and reordering *inside* the
+        log, but someone able to rewrite the file can truncate its tail or
+        regenerate the whole chain. Recording this anchor elsewhere (a ticket,
+        a CI log, another system) and passing it to :meth:`audit_log` detects
+        both.
+        """
         path = self.dir / "audit.log"
-        if not path.exists():
-            return []
+        with self._lock():
+            lines = path.read_bytes().splitlines() if path.exists() else []
+        return len(lines), sha256_hex(lines[-1]) if lines else "0" * 64
+
+    def audit_log(
+        self, *, verify: bool = True, anchor: tuple[int, str] | None = None
+    ) -> list[dict[str, Any]]:
+        """All audit entries, oldest first.
+
+        With ``verify`` the hash chain is checked; with ``anchor`` (from
+        :meth:`audit_head`) the log must still contain that entry, unchanged.
+        Raises :class:`ObjectIntegrityError` on any mismatch.
+        """
+        path = self.dir / "audit.log"
+        lines = path.read_bytes().splitlines() if path.exists() else []
         entries = []
         prev = "0" * 64
-        for number, raw in enumerate(path.read_bytes().splitlines(), start=1):
-            entry = json.loads(raw)
-            if verify and entry.get("prev") != prev:
+        for number, raw in enumerate(lines, start=1):
+            try:
+                entry = json.loads(raw)
+            except ValueError:
+                raise ObjectIntegrityError(f"audit log entry {number} is not valid JSON") from None
+            if verify and (not isinstance(entry, dict) or entry.get("prev") != prev):
                 raise ObjectIntegrityError(f"audit log tampered with at entry {number}")
             prev = sha256_hex(raw)
             entries.append(entry)
+        if anchor is not None:
+            count, digest = anchor
+            if count > len(lines):
+                raise ObjectIntegrityError(
+                    f"audit log truncated: {len(lines)} entries, anchor expects {count}"
+                )
+            if count and sha256_hex(lines[count - 1]) != digest:
+                raise ObjectIntegrityError(f"audit log rewritten: entry {count} does not match its anchor")
         return entries
 
     def rollback(self, to: str = "HEAD~1", *, branch: str | None = None, reason: str | None = None) -> str:

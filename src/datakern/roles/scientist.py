@@ -8,6 +8,7 @@ these inference contracts.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,8 +16,10 @@ from datakern._canonical import fingerprint
 from datakern._tabular import Records
 from datakern.contracts.schema import Contract
 from datakern.contracts.validator import enforce
+from datakern.core.exceptions import PermissionDeniedError
 from datakern.roles.rbac import Permission
 from datakern.roles.workspace import RoleWorkspace
+from datakern.state.commit import Commit
 
 _MODEL_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.\-]{0,127}$")
 
@@ -66,3 +69,39 @@ class DataScientistWorkspace(RoleWorkspace):
     ) -> InferenceContract:
         self._require(Permission.CONTRACT_REGISTER_INFERENCE)
         return InferenceContract(model_name, model_version, input, output)
+
+    def log_experiment(
+        self,
+        name: str,
+        *,
+        params: Mapping[str, Any],
+        metrics: Mapping[str, float],
+        message: str | None = None,
+    ) -> Commit:
+        """Record an experiment's hyper-parameters and metrics as dataset ``experiment_<name>``.
+
+        Experiments live on (unprotected) experiment branches; production
+        branches only change through promotion by a Platform Admin.
+        """
+        self._require(Permission.MODEL_TRAIN, action="log_experiment", target=name)
+        branch = self.repo.current_branch()
+        if branch is None or self.policy.is_protected(branch):
+            raise PermissionDeniedError(
+                f"experiments are recorded on an experiment branch, not on {branch or 'a detached HEAD'!r}",
+                principal=self.principal,
+                permission=Permission.MODEL_TRAIN,
+            )
+        row: dict[str, Any] = {"experiment": name}
+        row.update({f"param_{k}": v for k, v in sorted(params.items())})
+        row.update({f"metric_{k}": float(v) for k, v in sorted(metrics.items())})
+        return self._commit(
+            message or f"experiment {name}",
+            data={f"experiment_{name}": [row]},
+            include_staged=False,
+            metadata={"experiment": name, "params": dict(params), "metrics": dict(metrics)},
+        )
+
+    def experiment_results(self, name: str, rev: str = "HEAD") -> dict[str, Any]:
+        """The recorded row of experiment ``name`` at ``rev``."""
+        rows = self.read(f"experiment_{name}", rev)
+        return dict(rows[0])

@@ -250,3 +250,22 @@ def test_schema_is_inherited_when_rows_still_conform(repo, rows, contract):
     repo.commit("breaking", data={"users": [{"user_id": "u1", "session_count": "many"}]})
     changes = {c.field: c.kind for c in repo.diff().datasets["users"].schema_changes}
     assert changes == {"churn_probability": "removed", "session_count": "type_changed"}
+
+
+def test_stored_objects_round_trip_canonical_encoding(repo, contract, rows):
+    """Objects are written canonically ($-escaping, tagged floats) and must read back identically."""
+    import math
+
+    commit = repo.commit(
+        "meta",
+        data={"users": rows},
+        contracts={"users": contract},
+        metadata={"$ref": "x", "score": math.inf, "nested": {"$$y": 1}},
+    )
+    stored = repo.get_commit(commit.id)
+    assert stored.metadata["$ref"] == "x" and stored.metadata["nested"] == {"$$y": 1}
+    assert math.isinf(stored.metadata["score"])
+    snap = repo.snapshot("users")
+    assert snap.manifest is not None and snap.manifest.to_dict()["$schema"].startswith("https://")
+    assert snap.manifest is not None
+    snap.manifest.verify(repo.read("users"))

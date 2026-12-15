@@ -1,0 +1,84 @@
+{
+  "environment": {
+    "datakern": "0.1.0.dev0",
+    "python": "3.13.18",
+    "implementation": "CPython",
+    "platform": "Linux-6.18.44-fc-v1782-x86_64-with-glibc2.39",
+    "processor": "x86_64",
+    "cpus": 4
+  },
+  "quick": false,
+  "results": {
+    "telemetry_producer": {
+      "events": 200000,
+      "datakern": {
+        "events_per_s": 273650,
+        "emit_p50_us": 3.17,
+        "emit_p99_us": 6.98,
+        "emit_max_ms": 2.333,
+        "dropped_for_slow_consumer": 0
+      },
+      "baseline_sync_send": {
+        "events_per_s": 42100,
+        "emit_p50_us": 2.21,
+        "emit_p99_us": 27.85,
+        "emit_max_ms": 5.157
+      },
+      "speedup_throughput": 6.5
+    },
+    "telemetry_delivery": {
+      "events": 2000,
+      "rate_hz": 1000,
+      "datakern_websocket": {
+        "p50_ms": 0.802,
+        "p99_ms": 1.697
+      },
+      "baseline_http_poll_100ms": {
+        "p50_ms": 51.764,
+        "p99_ms": 101.642
+      }
+    },
+    "pipeline_recovery": {
+      "nodes": 17,
+      "work_per_node_ms": 100,
+      "datakern_checkpoints": {
+        "first_run_ms": 1620.167,
+        "recovery_run_ms": 1.34
+      },
+      "baseline_recompute": {
+        "first_run_ms": 1610.591,
+        "recovery_run_ms": 1604.554
+      },
+      "recovery_speedup": 1197.4,
+      "checkpoint_overhead_first_run_pct": 0.6
+    },
+    "state_versioning": {
+      "datasets": 5,
+      "rows_per_dataset": 20000,
+      "versions": 20,
+      "datakern": {
+        "bytes": 6325256,
+        "write_s": 5.247,
+        "read_old_version_ms": 36.825
+      },
+      "baseline_copy_per_version": {
+        "bytes": 109427129,
+        "write_s": 3.199
+      },
+      "storage_ratio": 17.3
+    },
+    "validation": {
+      "rows": 200000,
+      "validate_rows_per_s": 333849,
+      "certify_rows_per_s": 158651,
+      "verify_rows_per_s": 147579
+    },
+    "hybrid_dispatch": {
+      "baseline_in_process_call_us": 0.08,
+      "serverless_emulator_warm_ms": 0.126,
+      "serverless_emulator_first_call_ms": 0.573,
+      "process_target_ms": 102.447,
+      "container_target_ms": 574.699
+    }
+  }
+}

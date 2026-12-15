@@ -22,8 +22,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e ".[dev]"
-      - run: python -m ruff check src tests tools examples
-      - run: python -m ruff format --check src tests tools examples
+      - run: python -m ruff check src tests tools examples benchmarks
+      - run: python -m ruff format --check src tests tools examples benchmarks
       - run: python -m mypy
       - run: python -m pytest --cov=datakern --cov-report=term
 
@@ -36,6 +36,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e .
+      - name: API reference matches the code
+        run: python tools/gen_api_reference.py --check
       - name: Lint every contract (strict)
         run: datakern lint-contracts configs --strict
       - name: Certify the reference dataset
@@ -72,6 +74,22 @@ jobs:
         run: python -m pytest tests/integration -m integration -v
       - name: Functional prototype
         run: PYTHONPATH=src python examples/prototype.py
+
+  benchmarks:
+    name: benchmarks (smoke)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e .
+      - name: Quick benchmarks with regression thresholds
+        run: python benchmarks/run.py --quick --check --json bench.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmarks
+          path: bench.json
 
   package:
     name: reproducible package

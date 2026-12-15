@@ -77,6 +77,21 @@ class Lineage:
         }
 
 
+_MANIFEST_KEYS = frozenset(
+    {"$schema", "contract_id", "version", "dataset", "schema", "lineage", "environment", "manifest_sha256"}
+)
+_DATASET_KEYS = frozenset({"name", "hash_sha256", "row_count", "byte_size"})
+_LINEAGE_KEYS = frozenset({"upstream_sources", "execution_id", "timestamp_utc"})
+
+
+def _reject_unknown(data: Any, allowed: frozenset[str], where: str) -> None:
+    if not isinstance(data, Mapping):
+        raise ManifestIntegrityError(f"{where} must be an object")
+    unknown = set(data) - allowed
+    if unknown:
+        raise ManifestIntegrityError(f"{where} has unknown keys: {sorted(map(str, unknown))}")
+
+
 @dataclass(frozen=True)
 class Manifest:
     contract_id: str
@@ -125,9 +140,16 @@ class Manifest:
     # ------------------------------------------------------------------ #
     @classmethod
     def from_dict(cls, data: Mapping[str, Any], *, verify_digest: bool = True) -> Manifest:
+        # Strict: anything the digest does not cover is refused, so a manifest
+        # file cannot smuggle unsigned fields to downstream consumers.
+        _reject_unknown(data, _MANIFEST_KEYS, "manifest")
         try:
             ds = data["dataset"]
             lin = data["lineage"]
+            _reject_unknown(ds, _DATASET_KEYS, "manifest.dataset")
+            _reject_unknown(lin, _LINEAGE_KEYS, "manifest.lineage")
+            if data.get("$schema", CONTRACT_SCHEMA_URI) != CONTRACT_SCHEMA_URI:
+                raise ValueError(f"unsupported $schema {data.get('$schema')!r}")
             manifest = cls(
                 contract_id=data["contract_id"],
                 version=data["version"],

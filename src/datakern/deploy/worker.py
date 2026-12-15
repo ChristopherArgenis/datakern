@@ -132,10 +132,23 @@ def write_task(
     (task_dir / "task.json").write_text(json.dumps(task), encoding="utf-8")
 
 
-def read_result(task_dir: Path) -> tuple[dict[str, Any], Any]:
-    """Return ``(result_meta, value)``; ``value`` is ``None`` on error."""
+MAX_RESULT_META_BYTES = 1024 * 1024
+
+
+def read_result(task_dir: Path, codec: str) -> tuple[dict[str, Any], Any]:
+    """Return ``(result_meta, value)``; ``value`` is ``None`` on error.
+
+    ``codec`` comes from the caller, never from the task directory: the remote
+    side can write to that directory, and must not be able to make the host
+    unpickle its output when the task asked for JSON.
+    """
     try:
-        meta: dict[str, Any] = json.loads((task_dir / "result.json").read_text(encoding="utf-8"))
+        raw = (task_dir / "result.json").read_bytes()
+        if len(raw) > MAX_RESULT_META_BYTES:
+            raise ValueError("result.json is too large")
+        meta: dict[str, Any] = json.loads(raw)
+        if not isinstance(meta, dict):
+            raise ValueError("result.json is not an object")
     except (OSError, ValueError) as exc:
         raise ComputeError(f"task produced no readable result: {exc}") from None
     if meta.get("status") != "ok":
@@ -143,8 +156,7 @@ def read_result(task_dir: Path) -> tuple[dict[str, Any], Any]:
     payload = (task_dir / "output.bin").read_bytes()
     if hashlib.sha256(payload).hexdigest() != meta.get("output_sha256"):
         raise ComputeError("task output does not match its declared hash")
-    task = json.loads((task_dir / "task.json").read_text(encoding="utf-8"))
-    return meta, decode_value(payload, task["codec"])
+    return meta, decode_value(payload, codec)
 
 
 def run_task(task_dir: Path) -> int:

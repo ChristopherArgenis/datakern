@@ -1,0 +1,57 @@
+# Changelog
+
+Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); versionado
+[SemVer](https://semver.org/lang/es/).
+
+## [Unreleased]
+
+## [0.1.0] — sin publicar
+
+Primera versión pública. Implementa los cuatro bloques del cronograma de la especificación
+arquitectónica.
+
+### Núcleo y contratos (Bloque 1)
+- Contratos de datos versionados (`Contract`, `Schema`, `Field`) con validación estricta: tipos,
+  nulabilidad, rangos, unicidad, valores permitidos, patrones, NaN y UTF-8.
+- Manifiestos criptográficos (SHA-256 sobre datos, esquema, linaje y entorno) con `verify`.
+- Repositorio tipo Git para datasets: object store direccionado por contenido, ramas, commits,
+  diff estructural y estadístico con alertas, rollback determinista y reflog.
+- Workspaces por rol: ingeniería, análisis, ciencia de datos y administración de plataforma.
+
+### Orquestación y CI (Bloque 2)
+- `DAG` y `Engine` con checkpoints por nodo (códecs `json` y `pickle`) y reanudación selectiva.
+- Registros de ejecución con linaje y huella del código.
+- CLI: `validate`, `certify`, `verify`, `lint-contracts`, `fsck`, `log`, `runs`.
+- Empaquetado reproducible byte a byte (`tools/reproducible_build.py`).
+
+### Cómputo híbrido, telemetría y gobierno (Bloque 3)
+- `ProcessTarget`, `ContainerTarget` (Docker endurecido) y `ServerlessTarget` con emulador y
+  gateway HTTP; `HybridExecutor` con matriz de decisión de ubicación.
+- Telemetría en tiempo real: ring buffer no bloqueante y servidor WebSocket autenticado.
+- Tokens HMAC con audiencia, ramas protegidas, promoción *fast-forward* y bitácora de auditoría
+  encadenada por hash.
+
+### Validación adversaria, benchmarks y documentación (Bloque 4)
+- Suites adversarias: concurrencia (hilos, procesos, `SIGKILL`), fuzzing de datos y de la
+  serialización canónica, caos de red sobre telemetría y auditoría de seguridad.
+- Benchmarks comparativos (`benchmarks/run.py`, `docs/benchmarks.md`).
+- Casos de uso ejecutables (`examples/use_cases/`).
+- `DataScientistWorkspace.log_experiment` / `experiment_results`.
+- `Repository.audit_head()` y `audit_log(anchor=...)` para anclar la bitácora fuera del repo.
+- Documentación: referencia de API generada, guía de casos de uso, `CONTRIBUTING.md`,
+  `SECURITY.md`, código de conducta, plantillas de issues y PR; flujo de release.
+
+### Seguridad (encontrado por las suites adversarias del Bloque 4)
+- Un proceso muerto con el lock del repositorio lo bloqueaba hasta 300 s: ahora `flock(2)`.
+- Un objeto corrupto o plantado sobrevivía a la deduplicación: ahora se verifica y se repara.
+- Un worker comprometido podía forzar que el host deserializara pickle: el códec lo decide el host.
+- Los manifiestos aceptaban claves no firmadas: ahora el parseo es estricto.
+- El truncado de la cola de la bitácora de auditoría era indetectable: ancla `audit_head`.
+
+### Corregido
+- Los objetos guardados no se des-normalizaban al leerse (`$schema` volvía como `$$schema`).
+- El servidor de telemetría re-codificaba cada frame por cliente y los clientes atascados
+  consumían CPU hasta llenar el búfer del kernel.
+
+[Unreleased]: https://github.com/ChristopherArgenis/datakern/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/ChristopherArgenis/datakern/releases/tag/v0.1.0

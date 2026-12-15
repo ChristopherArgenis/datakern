@@ -7,12 +7,16 @@ declarativa tipo Git y un orquestador híbrido agnóstico a la infraestructura,
 datakern permite a los equipos orquestar, versionar, validar y servir flujos de
 datos complejos bajo un único punto de entrada: `import datakern`.
 
-> Estado: **pre-alpha** — Bloque 1 (núcleo, contratos, estado Git, manifiestos) en desarrollo.
+> Estado: **0.1.0 (alpha)**. El núcleo está completo: contratos, estado tipo Git, orquestación
+> con checkpoints, cómputo híbrido, telemetría en vivo y gobierno, validado con suites
+> adversarias y benchmarks. Las librerías de Capa 2 (features y métricas) y Capa 3 (tracking,
+> drift y serving) todavía son mínimas.
 
 ## Instalación
 
 ```bash
-pip install -e ".[dev]"
+pip install datakern          # cuando 0.1.0 esté publicado en PyPI
+pip install -e ".[dev]"       # desde el código fuente
 ```
 
 Requiere Python ≥ 3.10. El núcleo sólo depende de `pyyaml` y `websockets`.
@@ -112,10 +116,36 @@ con auditoría): `PYTHONPATH=src python examples/prototype.py`.
 admin = dk.PlatformAdminWorkspace(repo, dk.Principal("root", [dk.Role.PLATFORM_ADMIN]))
 admin.promote("dev", "main", require_manifests=True, reason="release 1")  # sólo fast-forward
 admin.audit_log(verify=True)            # cadena de hashes: detecta ediciones del log
+anchor = admin.audit_head()             # guárdalo fuera del repo...
+admin.audit_log(anchor=anchor)          # ...y detecta truncados o reescrituras completas
 ```
 
 `main` está protegida: escribir en ella exige un permiso de despliegue (`deploy:ingestion`,
 `deploy:reporting` o `deploy:production`). Toda decisión de acceso queda auditada.
+
+## Casos de uso
+
+| Script | Qué muestra |
+| :--- | :--- |
+| [`certified_etl.py`](examples/use_cases/certified_etl.py) | deriva de esquema rechazada, evolución del contrato, alertas estadísticas y rollback |
+| [`ml_experiment.py`](examples/use_cases/ml_experiment.py) | experimentos en ramas aisladas, `log_experiment`, contrato de inferencia y promoción gobernada |
+| [`live_inference.py`](examples/use_cases/live_inference.py) | telemetría binaria por predicción y alerta de deriva en vivo por WebSocket |
+
+Explicación paso a paso en la [guía de casos de uso](docs/guides/use_cases.md).
+
+## Rendimiento y robustez
+
+Medido en 4 vCPU (detalle y método en [docs/benchmarks.md](docs/benchmarks.md)):
+
+| Escenario | datakern | Alternativa tradicional |
+| :--- | ---: | ---: |
+| Emisión de telemetría | 273 650 ev/s | 42 100 ev/s (envío síncrono) |
+| Latencia de entrega p50 | 0.8 ms (WebSocket) | 51.8 ms (sondeo) |
+| Reanudar tras fallo en el último paso | 1.3 ms | 1 605 ms (recomputar todo) |
+| Almacenamiento de 20 versiones | 6.3 MB | 109.4 MB (copias completas) |
+
+Las suites de `tests/adversary/` (concurrencia con `SIGKILL`, fuzzing, caos de red, auditoría de
+seguridad) encontraron y fijaron como regresión ocho fallos; ver [SECURITY.md](SECURITY.md).
 
 ## CLI
 
@@ -133,8 +163,14 @@ make check        # ruff + mypy --strict + lint de contratos + pytest
 make dist-check   # build reproducible: dos builds, bytes idénticos
 ```
 
-Guías: [primeros pasos](docs/guides/getting_started.md) ·
+Documentación: [primeros pasos](docs/guides/getting_started.md) ·
+[casos de uso](docs/guides/use_cases.md) · [diseño del sistema](docs/architecture/system_design.md) ·
+[especificación de contratos](docs/architecture/data_contracts_spec.md) ·
+[referencia de la API](docs/reference/api.md) · [benchmarks](docs/benchmarks.md) ·
 [desarrollo con Claude Code](docs/guides/dev_claude_code.md).
+
+¿Quieres contribuir? Lee [CONTRIBUTING.md](CONTRIBUTING.md) y el
+[código de conducta](CODE_OF_CONDUCT.md). Vulnerabilidades: [SECURITY.md](SECURITY.md).
 
 ## Licencia
 

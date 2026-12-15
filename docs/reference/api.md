@@ -1,0 +1,769 @@
+# Referencia de la API
+
+<!-- Generado por tools/gen_api_reference.py; no editar a mano. -->
+
+Superficie pública: lo exportado en `__all__` de cada paquete. Todo lo demás es interno
+y puede cambiar sin aviso. El paquete raíz `datakern` re-exporta lo más usado y añade
+atajos que operan sobre el repositorio activo (`dk.init`, `dk.commit`, `dk.read`, …).
+
+## `datakern` (atajos)
+
+### `datakern.acting_as(principal: 'Principal', *, policy: 'Policy | None' = None) -> 'Iterator[Principal]'`
+
+Run a block on behalf of ``principal`` (thread- and asyncio-safe).
+
+### `datakern.branch(name: 'str', start: 'str' = 'HEAD', *, checkout: 'bool' = False) -> 'str'`
+
+Fork the state at ``start`` into branch ``name`` (production lineage is untouched).
+
+### `datakern.build_manifest(data: 'Any', contract: 'Contract', *, dataset_name: 'str | None' = None, upstream_sources: 'Iterable[str]' = (), execution_id: 'str | None' = None, timestamp_utc: 'str | None' = None, validate_data: 'bool' = True, include_environment: 'bool' = True) -> 'Manifest'`
+
+Validate ``data`` against ``contract`` and certify it with a manifest.
+
+### `datakern.checkout(rev: 'str', *, force: 'bool' = False) -> 'None'`
+
+### `datakern.commit(message: 'str', *, data: 'Mapping[str, Any] | None' = None, contracts: 'Mapping[str, Contract] | None' = None, **kwargs: 'Any') -> 'Commit'`
+
+### `datakern.diff(base: 'str | None' = 'HEAD~1', target: 'str' = 'HEAD') -> 'StateDiff'`
+
+### `datakern.enforce(data: 'Any', contract: 'Contract | Schema') -> 'Records'`
+
+Validate and return the records, raising on any violation.
+
+### `datakern.init(path: 'str | Path' = '.', **kwargs: 'Any') -> 'Repository'`
+
+Create (or open) a repository at ``path`` and make it the active one.
+
+### `datakern.log(rev: 'str' = 'HEAD', *, limit: 'int | None' = None) -> 'list[Commit]'`
+
+### `datakern.open_repo(path: 'str | Path' = '.', **kwargs: 'Any') -> 'Repository'`
+
+Open an existing repository (searching upwards) and make it active.
+
+### `datakern.read(name: 'str', rev: 'str' = 'HEAD') -> 'list[dict[str, Any]]'`
+
+### `datakern.repo() -> 'Repository'`
+
+The active repository; discovered from the working directory if unset.
+
+### `datakern.requires(*permissions: 'Permission | str') -> 'Callable[[F], F]'`
+
+Decorator: the ambient principal must hold every listed permission.
+
+### `datakern.rollback(to: 'str' = 'HEAD~1', *, branch: 'str | None' = None, reason: 'str | None' = None) -> 'str'`
+
+### `datakern.run(dag: 'DAG', **kwargs: 'Any') -> 'RunResult'`
+
+Run ``dag`` with checkpoints and lineage stored in the active repository.
+
+### `datakern.validate(data: 'Any', contract: 'Contract | Schema', *, max_violations: 'int' = 1000) -> 'ValidationReport'`
+
+Validate tabular ``data`` against a contract (or bare schema).
+
+### `datakern.validate_io(*, input: 'Contract | Schema | None' = None, output: 'Contract | Schema | None' = None) -> 'Callable[[F], F]'`
+
+Decorator enforcing contracts at a function's boundaries.
+
+## `datakern.contracts` — Contratos, validación y manifiestos (Capa 1)
+
+Layer 1: data contracts, strict schema validation and cryptographic manifests.
+
+### `datakern.contracts.CONTRACT_SCHEMA_URI` (constante)
+
+`'https://specs.datakern.org/v1/contract.json'`
+
+### `datakern.contracts.Contract` (clase)
+
+A versioned, immutable data contract.
+
+- `define(cls, contract_id: 'str', version: 'str', fields: 'Iterable[Field | Mapping[str, Any]]', *, strict: 'bool' = True, dataset_name: 'str | None' = None, description: 'str | None' = None) -> 'Contract'`: Convenience constructor accepting ``Field`` objects or plain dicts.
+- `fingerprint` *(propiedad)*: SHA-256 of the canonical contract definition.
+- `ref` *(propiedad)*: Compact reference stored alongside snapshots.
+- `evolve(self, version: 'str', **changes: 'Any') -> 'Contract'`: Return a new contract version with ``changes`` applied.
+- `validate(self, data: 'Any', **kwargs: 'Any') -> 'Any'`: Shortcut for :func:`datakern.contracts.validator.validate`.
+- `to_dict(self) -> 'dict[str, Any]'`
+- `to_json(self, *, indent: 'int | None' = 2) -> 'str'`
+- `from_dict(cls, data: 'Mapping[str, Any]') -> 'Contract'`
+- `from_json(cls, text: 'str') -> 'Contract'`
+- `load(cls, path: 'str | Path') -> 'Contract'`
+- `save(self, path: 'str | Path') -> 'Path'`
+
+### `datakern.contracts.DataType` (clase)
+
+Logical column types. Values are the strings used in contract JSON.
+
+- `is_integer` *(propiedad)*
+- `is_float` *(propiedad)*
+- `is_numeric` *(propiedad)*
+- `is_orderable` *(propiedad)*: Types for which ``min``/``max`` bounds are meaningful.
+
+### `datakern.contracts.DatasetInfo` (clase)
+
+DatasetInfo(name: 'str', hash_sha256: 'str', row_count: 'int', byte_size: 'int')
+
+- `to_dict(self) -> 'dict[str, Any]'`
+
+### `datakern.contracts.Field` (clase)
+
+A column of a schema.
+
+- `to_dict(self) -> 'dict[str, Any]'`
+- `from_dict(cls, data: 'Mapping[str, Any]') -> 'Field'`
+
+### `datakern.contracts.Lineage` (clase)
+
+Lineage(upstream_sources: 'tuple[str, ...]', execution_id: 'str', timestamp_utc: 'str')
+
+- `to_dict(self) -> 'dict[str, Any]'`
+
+### `datakern.contracts.Manifest` (clase)
+
+Manifest(contract_id: 'str', version: 'str', dataset: 'DatasetInfo', schema: 'Schema', lineage: 'Lineage', environment: 'Mapping[str, str] | None' = None)
+
+- `digest` *(propiedad)*: SHA-256 over the canonical manifest body (without the digest itself).
+- `to_dict(self) -> 'dict[str, Any]'`
+- `to_json(self, *, indent: 'int | None' = 2) -> 'str'`
+- `contract(self) -> 'Contract'`: The contract this manifest certifies.
+- `from_dict(cls, data: 'Mapping[str, Any]', *, verify_digest: 'bool' = True) -> 'Manifest'`
+- `from_json(cls, text: 'str', *, verify_digest: 'bool' = True) -> 'Manifest'`
+- `load(cls, path: 'str | Path', *, verify_digest: 'bool' = True) -> 'Manifest'`
+- `save(self, path: 'str | Path') -> 'Path'`
+- `verify(self, data: 'Any', *, check_contract: 'bool' = True) -> 'None'`: Raise :class:`ManifestIntegrityError` unless ``data`` matches this manifest.
+
+### `datakern.contracts.Schema` (clase)
+
+An ordered set of fields.
+
+- `names` *(propiedad)*
+- `field(self, name: 'str') -> 'Field'`
+- `to_dict(self) -> 'dict[str, Any]'`
+- `from_dict(cls, data: 'Mapping[str, Any]') -> 'Schema'`
+
+### `datakern.contracts.ValidationReport` (clase)
+
+ValidationReport(contract_id: 'str | None', version: 'str | None', row_count: 'int', violations: 'list[Violation]' = <factory>, violation_count: 'int' = 0, max_violations: 'int' = 1000)
+
+- `ok` *(propiedad)*
+- `truncated` *(propiedad)*
+- `add(self, violation: 'Violation') -> 'None'`
+- `counts_by_code(self) -> 'dict[str, int]'`
+- `summary(self, limit: 'int' = 10) -> 'str'`
+- `raise_for_violations(self) -> 'None'`
+- `to_dict(self) -> 'dict[str, Any]'`
+
+### `datakern.contracts.Violation` (clase)
+
+Violation(code: 'str', message: 'str', field: 'str | None' = None, row: 'int | None' = None)
+
+- `to_dict(self) -> 'dict[str, Any]'`
+
+### `datakern.contracts.build_manifest(data: 'Any', contract: 'Contract', *, dataset_name: 'str | None' = None, upstream_sources: 'Iterable[str]' = (), execution_id: 'str | None' = None, timestamp_utc: 'str | None' = None, validate_data: 'bool' = True, include_environment: 'bool' = True) -> 'Manifest'`
+
+Validate ``data`` against ``contract`` and certify it with a manifest.
+
+### `datakern.contracts.enforce(data: 'Any', contract: 'Contract | Schema') -> 'Records'`
+
+Validate and return the records, raising on any violation.
+
+### `datakern.contracts.environment_spec() -> 'dict[str, str]'`
+
+Description of the runtime that produced a manifest.
+
+### `datakern.contracts.infer_type(value: 'Any') -> 'DataType'`
+
+Best-effort logical type of a single non-null Python value.
+
+### `datakern.contracts.new_execution_id() -> 'str'`
+
+Random execution id shaped like ``run_94a20b7a_81e3``.
+
+### `datakern.contracts.validate(data: 'Any', contract: 'Contract | Schema', *, max_violations: 'int' = 1000) -> 'ValidationReport'`
+
+Validate tabular ``data`` against a contract (or bare schema).
+
+### `datakern.contracts.validate_io(*, input: 'Contract | Schema | None' = None, output: 'Contract | Schema | None' = None) -> 'Callable[[F], F]'`
+
+Decorator enforcing contracts at a function's boundaries.
+
+## `datakern.state` — Estado tipo Git para datasets
+
+Git-like immutable state control for datasets, metadata and model weights.
+
+### `datakern.state.ColumnDrift` (clase)
+
+Change of a column's statistics between two snapshots.
+
+- `mean_delta` *(propiedad)*
+- `mean_shift_sigmas` *(propiedad)*: Mean shift expressed in standard deviations of the *before* state.
+- `variance_ratio` *(propiedad)*
+- `cardinality_ratio` *(propiedad)*
+
+### `datakern.state.Commit` (clase)
+
+A commit maps dataset names to snapshot ids and links to its parents.
+
+- `short_id` *(propiedad)*
+- `parent` *(propiedad)*
+- `to_payload(self) -> 'dict[str, Any]'`
+- `from_payload(cls, object_id: 'str', payload: 'Mapping[str, Any]') -> 'Commit'`
+
+### `datakern.state.DatasetDiff` (clase)
+
+DatasetDiff(name: 'str', status: 'str', before: 'Snapshot | None', after: 'Snapshot | None', schema_changes: 'tuple[SchemaChange, ...]' = (), drift: 'tuple[ColumnDrift, ...]' = ())
+
+- `row_count_delta` *(propiedad)*
+- `changed` *(propiedad)*
+- `alerts(self, *, sigma_threshold: 'float' = 3.0, variance_ratio_threshold: 'float' = 4.0, cardinality_threshold: 'float' = 0.5) -> 'list[str]'`: Human-readable warnings for schema breaks and statistical shifts.
+- `summary(self) -> 'str'`
+
+### `datakern.state.Repository` (clase)
+
+A datakern state repository rooted at ``root``.
+
+- `init(cls, root: 'str | Path' = '.', *, default_branch: 'str' = 'main', **kwargs: 'Any') -> 'Repository'`: Create a repository (idempotent: an existing one is simply opened).
+- `open(cls, root: 'str | Path' = '.', **kwargs: 'Any') -> 'Repository'`
+- `discover(cls, start: 'str | Path' = '.', **kwargs: 'Any') -> 'Repository'`: Open the nearest repository at or above ``start``.
+- `has_object(self, object_id: 'str') -> 'bool'`
+- `verify(self) -> 'list[str]'`: Check every stored object; return ids of corrupted ones.
+- `current_branch(self) -> 'str | None'`: Name of the checked-out branch, or ``None`` when HEAD is detached.
+- `head_commit_id(self) -> 'str | None'`
+- `branches(self) -> 'dict[str, str]'`
+- `reflog(self, branch: 'str | None' = None) -> 'list[dict[str, Any]]'`: Audit trail of every move of ``branch`` (newest last).
+- `resolve(self, rev: 'str' = 'HEAD') -> 'str'`: Resolve a revision to a full commit id.
+- `get_commit(self, rev: 'str' = 'HEAD') -> 'Commit'`
+- `get_snapshot_by_id(self, snapshot_id: 'str') -> 'Snapshot'`
+- `tree(self, rev: 'str' = 'HEAD') -> 'dict[str, str]'`: Dataset name -> snapshot id at ``rev`` (empty before the first commit).
+- `datasets(self, rev: 'str' = 'HEAD') -> 'list[str]'`
+- `snapshot(self, name: 'str', rev: 'str' = 'HEAD') -> 'Snapshot'`
+- `read(self, name: 'str', rev: 'str' = 'HEAD') -> 'Records'`: Materialize a dataset's rows at ``rev``.
+- `log(self, rev: 'str' = 'HEAD', *, limit: 'int | None' = None) -> 'list[Commit]'`: First-parent history, newest first.
+- `is_ancestor(self, ancestor: 'str', descendant: 'str') -> 'bool'`
+- `status(self) -> 'dict[str, str | None]'`: Staged changes: name -> snapshot id (``None`` marks a staged removal).
+- `materialize(self, name: 'str', data: 'Any', *, contract: 'Contract | None' = None, upstream_sources: 'tuple[str, ...] | list[str]' = (), execution_id: 'str | None' = None, inherit_schema: 'bool' = True) -> 'Snapshot'`: Write data + snapshot objects without staging them.
+- `stage(self, name: 'str', data: 'Any', *, contract: 'Contract | None' = None, **kwargs: 'Any') -> 'Snapshot'`: Materialize ``data`` as dataset ``name`` and add it to the staging area.
+- `stage_removal(self, name: 'str') -> 'None'`
+- `unstage(self, name: 'str | None' = None) -> 'None'`: Drop ``name`` (or everything) from the staging area.
+- `commit(self, message: 'str', *, data: 'Mapping[str, Any] | None' = None, contracts: 'Mapping[str, Contract] | None' = None, snapshots: 'Mapping[str, Snapshot] | None' = None, include_staged: 'bool' = True, author: 'str | None' = None, metadata: 'Mapping[str, Any] | None' = None, allow_empty: 'bool' = False, expected_branch: 'str | None' = None) -> 'Commit'`: Record the staged changes (plus ``data``) as a new commit on HEAD.
+- `branch(self, name: 'str', start: 'str' = 'HEAD', *, checkout: 'bool' = False) -> 'str'`: Create branch ``name`` at ``start``; returns the commit id it points to.
+- `checkout(self, rev: 'str', *, force: 'bool' = False) -> 'None'`: Point HEAD at a branch (attached) or a commit (detached).
+- `delete_branch(self, name: 'str') -> 'None'`
+- `fast_forward(self, branch: 'str', rev: 'str', *, reason: 'str | None' = None) -> 'str'`: Move ``branch`` forward to ``rev``; refuses anything but a fast-forward.
+- `audit(self, event: 'Mapping[str, Any]') -> 'dict[str, Any]'`: Append ``event`` to the hash-chained audit log and return the stored entry.
+- `audit_head(self) -> 'tuple[int, str]'`: ``(entry_count, sha256_of_last_entry)``: an anchor to keep outside the repository.
+- `audit_log(self, *, verify: 'bool' = True, anchor: 'tuple[int, str] | None' = None) -> 'list[dict[str, Any]]'`: All audit entries, oldest first.
+- `rollback(self, to: 'str' = 'HEAD~1', *, branch: 'str | None' = None, reason: 'str | None' = None) -> 'str'`: Move a branch pointer back to ``to`` (deterministic, history-preserving).
+- `engine(self, executor: 'Any' = None, **kwargs: 'Any') -> 'Any'`: A :class:`~datakern.core.engine.Engine` that keeps checkpoints and run records inside this repository (``.datakern/checkpoints`` and ``.datakern/runs``).
+- `runs(self) -> 'list[Any]'`: Run records of pipelines executed with :meth:`engine`, oldest first.
+- `diff(self, base: 'str | None' = 'HEAD~1', target: 'str' = 'HEAD') -> 'StateDiff'`: Structural + statistical diff of every dataset between two revisions.
+
+### `datakern.state.SchemaChange` (clase)
+
+SchemaChange(field: 'str', kind: 'str', before: 'Any' = None, after: 'Any' = None)
+
+### `datakern.state.Snapshot` (clase)
+
+Metadata of a dataset materialized in the object store.
+
+- `to_payload(self) -> 'dict[str, Any]'`: Content of the snapshot object (``id`` is derived from it).
+- `from_payload(cls, object_id: 'str', payload: 'Mapping[str, Any]') -> 'Snapshot'`
+
+### `datakern.state.StateDiff` (clase)
+
+Difference between two commits (``base`` → ``target``).
+
+- `changed` *(propiedad)*
+- `alerts(self, **thresholds: 'Any') -> 'list[str]'`
+- `summary(self) -> 'str'`
+
+### `datakern.state.compute_stats(records: 'Records') -> 'dict[str, dict[str, Any]]'`
+
+Per-column statistics: null count, distinct count and numeric moments.
+
+### `datakern.state.diff_snapshots(name: 'str', before: 'Snapshot | None', after: 'Snapshot | None') -> 'DatasetDiff'`
+
+### `datakern.state.infer_schema(records: 'Records') -> 'Schema'`
+
+Infer a permissive (non-strict) schema from records.
+
+## `datakern.core` — DAGs, motor, checkpoints, registros de ejecución y excepciones
+
+Core runtime: DAG orchestration, checkpoints, scheduling and the exception hierarchy.
+
+### `datakern.core.Checkpoint` (clase)
+
+Checkpoint(key: 'str', node: 'str', codec: 'str', output_hash: 'str', payload: 'bytes')
+
+- `load(self) -> 'Any'`
+
+### `datakern.core.CheckpointError` (excepción)
+
+A node output cannot be checkpointed or a checkpoint is unusable.
+
+### `datakern.core.CheckpointStore` (clase)
+
+Base class for protocol classes.
+
+- `get(self, key: 'str') -> 'Checkpoint | None'`
+- `put(self, checkpoint: 'Checkpoint') -> 'None'`
+- `delete(self, key: 'str') -> 'None'`
+- `keys(self) -> 'Iterator[str]'`
+
+### `datakern.core.ComputeError` (excepción)
+
+A compute target failed to run a task (infrastructure, not user code).
+
+### `datakern.core.ComputeTimeoutError` (excepción)
+
+A remote task exceeded its time limit.
+
+### `datakern.core.ConcurrentUpdateError` (excepción)
+
+A reference was moved by another writer during an update.
+
+### `datakern.core.ContractDefinitionError` (excepción)
+
+A contract, schema or field definition is malformed.
+
+### `datakern.core.ContractError` (excepción)
+
+Base class for data-contract errors.
+
+### `datakern.core.ContractViolationError` (excepción)
+
+Data does not satisfy a contract.
+
+### `datakern.core.CycleError` (excepción)
+
+The pipeline graph contains a cycle.
+
+### `datakern.core.DAG` (clase)
+
+- `add(self, name: 'str', fn: 'Callable[..., Any]', *, depends_on: 'Iterable[str]' = (), resources: 'Mapping[str, Any] | None' = None, description: 'str | None' = None, version: 'str | None' = None, checkpoint: 'bool' = True, volatile: 'bool' = False, codec: 'str' = 'json') -> 'Node'`
+- `node(self, name: 'str | None' = None, *, depends_on: 'Iterable[str]' = (), **options: 'Any') -> 'Callable[[Callable[..., Any]], Callable[..., Any]]'`: Decorator form of :meth:`add` (accepts the same keyword options).
+- `nodes` *(propiedad)*
+- `validate(self) -> 'None'`: Raise if a dependency is undefined or the graph has a cycle.
+- `topological_order(self) -> 'list[str]'`
+- `levels(self) -> 'list[list[str]]'`: Groups of nodes that can run in parallel, in execution order.
+- `upstream(self, name: 'str') -> 'set[str]'`: All transitive dependencies of ``name``.
+- `downstream(self, name: 'str') -> 'set[str]'`: All nodes that transitively depend on ``name``.
+- `subgraph(self, targets: 'Iterable[str]') -> 'DAG'`: The minimal DAG needed to compute ``targets``.
+- `critical_path(self, durations: 'Mapping[str, float] | None' = None) -> 'tuple[list[str], float]'`: Longest-duration dependency chain.
+
+### `datakern.core.DAGError` (excepción)
+
+A pipeline graph is malformed.
+
+### `datakern.core.DatakernError` (excepción)
+
+Base class for every datakern error.
+
+### `datakern.core.DirtyStateError` (excepción)
+
+The operation requires an empty staging area.
+
+### `datakern.core.Engine` (clase)
+
+- `local(cls, root: 'str | Path', executor: 'Executor | None' = None, **kwargs: 'Any') -> 'Engine'`: Engine persisting checkpoints and run records under ``root``.
+- `for_repository(cls, repo: 'Repository', executor: 'Executor | None' = None, **kwargs: 'Any') -> 'Engine'`: Engine storing checkpoints and runs inside a state repository (``.datakern/``).
+- `run(self, dag: 'DAG', *, targets: 'Iterable[str] | None' = None, inputs: 'Mapping[str, Any] | None' = None, execution_id: 'str | None' = None, force: 'Iterable[str]' = (), use_checkpoints: 'bool' = True, metadata: 'Mapping[str, Any] | None' = None) -> 'RunResult'`: Execute ``dag`` (or only what ``targets`` need).
+
+### `datakern.core.ExecutionPlan` (clase)
+
+ExecutionPlan(dag_name: 'str', stages: 'tuple[tuple[str, ...], ...]')
+
+- `order` *(propiedad)*
+
+### `datakern.core.LocalCheckpointStore` (clase)
+
+Filesystem store: ``<root>/<key[:2]>/<key>`` with an integrity-checked header.
+
+- `get(self, key: 'str') -> 'Checkpoint | None'`
+- `put(self, checkpoint: 'Checkpoint') -> 'None'`
+- `delete(self, key: 'str') -> 'None'`
+- `keys(self) -> 'Iterator[str]'`
+- `clear(self) -> 'int'`
+
+### `datakern.core.LocalExecutor` (clase)
+
+Runs nodes synchronously in the calling thread.
+
+- `submit(self, fn: 'Callable[..., Any]', kwargs: 'Mapping[str, Any]') -> 'Future[Any]'`
+- `shutdown(self) -> 'None'`
+
+### `datakern.core.LocalRunStore` (clase)
+
+Stores run records as ``<root>/<execution_id>.json``.
+
+- `save(self, record: 'RunRecord') -> 'Path'`
+- `load(self, execution_id: 'str') -> 'RunRecord'`
+
+### `datakern.core.LockTimeoutError` (excepción)
+
+The repository lock could not be acquired in time.
+
+### `datakern.core.ManifestIntegrityError` (excepción)
+
+A manifest does not match the data or was tampered with.
+
+### `datakern.core.MemoryCheckpointStore` (clase)
+
+In-process store, useful for tests and notebooks.
+
+- `get(self, key: 'str') -> 'Checkpoint | None'`
+- `put(self, checkpoint: 'Checkpoint') -> 'None'`
+- `delete(self, key: 'str') -> 'None'`
+- `keys(self) -> 'Iterator[str]'`
+
+### `datakern.core.Node` (clase)
+
+Node(name: 'str', fn: 'Callable[..., Any]', depends_on: 'tuple[str, ...]' = (), resources: 'Mapping[str, Any]' = <factory>, description: 'str | None' = None, version: 'str | None' = None, checkpoint: 'bool' = True, volatile: 'bool' = False, codec: 'str' = 'json')
+
+### `datakern.core.NodeExecutionError` (excepción)
+
+A pipeline node raised while executing.
+
+### `datakern.core.NodeRun` (clase)
+
+NodeRun(node: 'str', status: 'str', key: 'str | None' = None, code_hash: 'str | None' = None, input_hashes: 'dict[str, str]' = <factory>, output_hash: 'str | None' = None, duration_s: 'float' = 0.0, error: 'str | None' = None, placement: 'dict[str, Any] | None' = None)
+
+- `to_dict(self) -> 'dict[str, Any]'`
+- `from_dict(cls, data: 'Mapping[str, Any]') -> 'NodeRun'`
+
+### `datakern.core.NotReferenceableError` (excepción)
+
+A callable cannot be shipped to a remote target (not importable by name).
+
+### `datakern.core.NothingToCommitError` (excepción)
+
+A commit would not change the tree.
+
+### `datakern.core.ObjectIntegrityError` (excepción)
+
+A stored object's content does not match its content address.
+
+### `datakern.core.ObjectNotFoundError` (excepción)
+
+An object id is unknown to the object store.
+
+### `datakern.core.PermissionDeniedError` (excepción)
+
+The acting principal lacks a required permission.
+
+### `datakern.core.PolicyError` (excepción)
+
+An RBAC policy definition is malformed.
+
+### `datakern.core.RefExistsError` (excepción)
+
+A branch with that name already exists.
+
+### `datakern.core.RefNotFoundError` (excepción)
+
+A branch, commit id or revision expression cannot be resolved.
+
+### `datakern.core.RemoteExecutionError` (excepción)
+
+User code raised inside a remote target.
+
+### `datakern.core.RepositoryNotFoundError` (excepción)
+
+No datakern repository exists at (or above) the given path.
+
+### `datakern.core.RunRecord` (clase)
+
+RunRecord(execution_id: 'str', dag_name: 'str', started_utc: 'str', finished_utc: 'str | None' = None, status: 'str' = 'running', nodes: 'dict[str, NodeRun]' = <factory>, metadata: 'dict[str, Any]' = <factory>)
+
+- `computed` *(propiedad)*
+- `cached` *(propiedad)*
+- `lineage_of(self, node: 'str') -> 'dict[str, Any]'`: Upstream lineage tree of ``node`` with the hashes that flowed through it.
+- `to_dict(self) -> 'dict[str, Any]'`
+- `from_dict(cls, data: 'Mapping[str, Any]') -> 'RunRecord'`
+
+### `datakern.core.RunResult` (clase)
+
+RunResult(execution_id: 'str', dag_name: 'str', outputs: 'dict[str, Any]' = <factory>, durations: 'dict[str, float]' = <factory>, order: 'list[str]' = <factory>, record: 'RunRecord | None' = None)
+
+- `cached` *(propiedad)*
+- `computed` *(propiedad)*
+
+### `datakern.core.SerializationError` (excepción)
+
+A value cannot be canonically serialized (and therefore hashed).
+
+### `datakern.core.StateError` (excepción)
+
+Base class for state-repository errors.
+
+### `datakern.core.ThreadExecutor` (clase)
+
+Runs independent nodes of a stage concurrently on a thread pool.
+
+- `submit(self, fn: 'Callable[..., Any]', kwargs: 'Mapping[str, Any]') -> 'Future[Any]'`
+- `shutdown(self) -> 'None'`
+
+### `datakern.core.checkpoint_key(node: 'str', code_hash: 'str', version: 'str | None', input_hashes: 'Mapping[str, str]') -> 'str'`
+
+### `datakern.core.code_fingerprint(fn: 'Callable[..., Any]') -> 'str'`
+
+Stable hash of a callable's implementation.
+
+### `datakern.core.plan(dag: 'DAG') -> 'ExecutionPlan'`
+
+## `datakern.roles` — Gobernanza: roles, permisos, tokens y workspaces
+
+Governance (RBAC) and role-specific workspaces.
+
+### `datakern.roles.DEFAULT_GRANTS` (constante)
+
+| Clave | Valor |
+| :--- | :--- |
+| `data_analyst` | `compute:interactive`, `data:read`, `deploy:reporting`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read`, `view:derive` |
+| `data_engineer` | `compute:distributed`, `compute:interactive`, `compute:serverless`, `contract:create`, `contract:mutate`, `data:read`, `data:write`, `ddl:manage`, `deploy:ingestion`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read` |
+| `data_scientist` | `compute:interactive`, `compute:serverless`, `contract:register_inference`, `data:read`, `model:register_staging`, `model:train`, `model:tune`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read` |
+| `platform_admin` | `audit:read`, `compute:distributed`, `compute:interactive`, `compute:serverless`, `contract:create`, `contract:mutate`, `contract:register_inference`, `data:read`, `data:write`, `ddl:manage`, `deploy:ingestion`, `deploy:production`, `deploy:reporting`, `deploy:rollback`, `model:register_staging`, `model:train`, `model:tune`, `policy:manage`, `quota:manage`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read`, `view:derive` |
+
+### `datakern.roles.DataAnalystWorkspace` (clase)
+
+Every operation checks the principal's permissions before touching state.
+
+- `profile(self, name: 'str', rev: 'str' = 'HEAD') -> 'dict[str, Any]'`: Row count, schema and per-column statistics, without reading the data.
+- `derive_view(self, source: 'str', *, rev: 'str' = 'HEAD', where: 'Callable[[Mapping[str, Any]], bool] | None' = None, select: 'Iterable[str] | None' = None, group_by: 'Iterable[str] | None' = None, aggregations: 'Mapping[str, Aggregation] | None' = None) -> 'Records'`
+- `publish_view(self, name: 'str', rows: 'Records', *, source: 'str', message: 'str | None' = None) -> 'Commit'`: Commit a derived view, recording its source in the commit metadata.
+
+### `datakern.roles.DataEngineerWorkspace` (clase)
+
+Every operation checks the principal's permissions before touching state.
+
+- `define_contract(self, contract_id: 'str', version: 'str', fields: 'Iterable[Field | Mapping[str, Any]]', *, strict: 'bool' = True, dataset_name: 'str | None' = None, description: 'str | None' = None) -> 'Contract'`
+- `evolve_contract(self, contract: 'Contract', version: 'str', **changes: 'Any') -> 'Contract'`
+- `ingest(self, name: 'str', data: 'Any', contract: 'Contract', *, upstream_sources: 'Iterable[str]' = (), message: 'str | None' = None) -> 'IngestResult'`: Validate ``data`` against ``contract``, certify it and commit it as ``name``.
+
+### `datakern.roles.DataScientistWorkspace` (clase)
+
+Every operation checks the principal's permissions before touching state.
+
+- `experiment(self, name: 'str', start: 'str' = 'HEAD', *, checkout: 'bool' = True) -> 'str'`: Fork an isolated experiment branch ``exp/<name>`` from ``start``.
+- `training_data(self, name: 'str', rev: 'str' = 'HEAD') -> 'Records'`
+- `register_inference_contract(self, model_name: 'str', model_version: 'str', *, input: 'Contract', output: 'Contract') -> 'InferenceContract'`
+- `log_experiment(self, name: 'str', *, params: 'Mapping[str, Any]', metrics: 'Mapping[str, float]', message: 'str | None' = None) -> 'Commit'`: Record an experiment's hyper-parameters and metrics as dataset ``experiment_<name>``.
+- `experiment_results(self, name: 'str', rev: 'str' = 'HEAD') -> 'dict[str, Any]'`: The recorded row of experiment ``name`` at ``rev``.
+
+### `datakern.roles.InferenceContract` (clase)
+
+Binds a model version to the contracts of its inputs and outputs.
+
+- `fingerprint` *(propiedad)*
+- `validate_input(self, data: 'Any') -> 'Records'`
+- `validate_output(self, data: 'Any') -> 'Records'`
+- `to_dict(self) -> 'dict[str, Any]'`
+
+### `datakern.roles.IngestResult` (clase)
+
+IngestResult(commit: 'Commit', manifest: 'Manifest')
+
+### `datakern.roles.InvalidTokenError` (excepción)
+
+A token is malformed, forged, expired or for another audience.
+
+### `datakern.roles.Permission` (clase)
+
+str(object='') -> str str(bytes_or_buffer[, encoding[, errors]]) -> str
+
+### `datakern.roles.PlatformAdminWorkspace` (clase)
+
+Every operation checks the principal's permissions before touching state.
+
+- `promote(self, source: 'str', target: 'str' = 'main', *, require_manifests: 'bool' = False, reason: 'str | None' = None) -> 'str'`: Fast-forward ``target`` (production) to ``source``.
+- `rollback(self, to: 'str' = 'HEAD~1', *, branch: 'str' = 'main', reason: 'str | None' = None) -> 'str'`
+- `audit_log(self, *, verify: 'bool' = True, anchor: 'tuple[int, str] | None' = None) -> 'list[dict[str, Any]]'`
+- `audit_head(self) -> 'tuple[int, str]'`: Anchor of the audit log to store outside the repository (see ``Repository.audit_head``).
+
+### `datakern.roles.Policy` (clase)
+
+Immutable mapping of roles to granted permissions.
+
+- `default(cls) -> 'Policy'`
+- `from_dict(cls, data: 'Mapping[str, Any]') -> 'Policy'`: Build from ``{"roles": {role: {"permissions": [...]}}}`` or ``{role: [...]}``.
+- `from_yaml(cls, path: 'str | Path') -> 'Policy'`
+- `permissions_for(self, principal: 'Principal') -> 'frozenset[Permission]'`
+- `allows(self, principal: 'Principal | None', permission: 'Permission | str') -> 'bool'`
+- `check(self, principal: 'Principal | None', permission: 'Permission | str') -> 'None'`
+- `is_protected(self, branch: 'str | None') -> 'bool'`
+- `to_dict(self) -> 'dict[str, Any]'`
+
+### `datakern.roles.Principal` (clase)
+
+An identity acting on the platform.
+
+### `datakern.roles.Role` (clase)
+
+str(object='') -> str str(bytes_or_buffer[, encoding[, errors]]) -> str
+
+### `datakern.roles.RoleWorkspace` (clase)
+
+Every operation checks the principal's permissions before touching state.
+
+- `can(self, permission: 'Permission | str') -> 'bool'`
+- `datasets(self, rev: 'str' = 'HEAD') -> 'list[str]'`
+- `describe(self, name: 'str', rev: 'str' = 'HEAD') -> 'Schema'`
+- `read(self, name: 'str', rev: 'str' = 'HEAD') -> 'Records'`
+- `branch(self, name: 'str', start: 'str' = 'HEAD', *, checkout: 'bool' = False) -> 'str'`
+- `checkout(self, rev: 'str') -> 'None'`
+
+### `datakern.roles.acting_as(principal: 'Principal', *, policy: 'Policy | None' = None) -> 'Iterator[Principal]'`
+
+Run a block on behalf of ``principal`` (thread- and asyncio-safe).
+
+### `datakern.roles.active_policy() -> 'Policy'`
+
+### `datakern.roles.current_principal() -> 'Principal | None'`
+
+### `datakern.roles.derive(records: 'Records', *, where: 'Callable[[Mapping[str, Any]], bool] | None' = None, select: 'Iterable[str] | None' = None, group_by: 'Iterable[str] | None' = None, aggregations: 'Mapping[str, Aggregation] | None' = None) -> 'Records'`
+
+Pure function: filter → (group + aggregate | project). Nulls are skipped in aggregates.
+
+### `datakern.roles.generate_secret() -> 'bytes'`
+
+### `datakern.roles.issue_token(principal: 'Principal', secret: 'bytes', *, ttl_s: 'float' = 3600, audience: 'str | None' = None, now: 'float | None' = None) -> 'str'`
+
+### `datakern.roles.requires(*permissions: 'Permission | str') -> 'Callable[[F], F]'`
+
+Decorator: the ambient principal must hold every listed permission.
+
+### `datakern.roles.verify_token(token: 'str', secret: 'bytes', *, audience: 'str | None' = None, now: 'float | None' = None) -> 'Principal'`
+
+Return the token's principal or raise :class:`InvalidTokenError`.
+
+## `datakern.deploy` — Cómputo híbrido: proceso, contenedor, serverless
+
+Hybrid infrastructure: local, process, container and serverless compute targets.
+
+### `datakern.deploy.CallableRef` (clase)
+
+CallableRef(module: 'str', qualname: 'str', root: 'str | None' = None)
+
+- `to_dict(self) -> 'dict[str, str]'`
+
+### `datakern.deploy.ComputeKind` (clase)
+
+str(object='') -> str str(bytes_or_buffer[, encoding[, errors]]) -> str
+
+### `datakern.deploy.ContainerTarget` (clase)
+
+- `available(runtime: 'str' = 'docker') -> 'bool'`
+- `describe(self) -> 'dict[str, Any]'`
+
+### `datakern.deploy.HttpServerlessProvider` (clase)
+
+POSTs invocations to ``{base_url}/invoke/{function_name}``.
+
+- `invoke(self, function_name: 'str', request: 'dict[str, Any]') -> 'dict[str, Any]'`
+
+### `datakern.deploy.HybridExecutor` (clase)
+
+- `place(self, node: 'Node') -> 'tuple[str, tuple[str, ...]]'`: Return ``(target_name, reasons)`` for ``node`` without running it.
+- `submit_node(self, node: 'Node', kwargs: 'Mapping[str, Any]') -> 'Future[TaskOutcome]'`
+- `submit(self, fn: 'Callable[..., Any]', kwargs: 'Mapping[str, Any]') -> 'Future[Any]'`
+- `shutdown(self) -> 'None'`
+
+### `datakern.deploy.LocalServerlessProvider` (clase)
+
+In-process FaaS emulator.
+
+- `active_instances(self, function_name: 'str | None' = None) -> 'int'`
+- `invoke(self, function_name: 'str', request: 'dict[str, Any]') -> 'dict[str, Any]'`
+- `shutdown(self) -> 'None'`
+
+### `datakern.deploy.ProcessTarget` (clase)
+
+Run tasks in a fresh interpreter (``kind="container"`` semantics without a runtime).
+
+### `datakern.deploy.ResourceProfile` (clase)
+
+ResourceProfile(gpu: 'bool' = False, memory_mb: 'int' = 512, expected_duration_s: 'float' = 1.0, stateful: 'bool' = False, streaming: 'bool' = False, invocations_per_hour: 'float' = 1.0, latency_sensitive: 'bool' = False)
+
+- `from_resources(cls, resources: 'Mapping[str, Any]') -> 'ResourceProfile | None'`: Profile from a node's ``resources``; ``None`` if it declares no profile keys.
+
+### `datakern.deploy.RoutingDecision` (clase)
+
+RoutingDecision(kind: 'ComputeKind', reasons: 'tuple[str, ...]')
+
+### `datakern.deploy.ServerlessTarget` (clase)
+
+- `describe(self) -> 'dict[str, Any]'`
+- `run(self, fn: 'Callable[..., Any]', kwargs: 'Mapping[str, Any]', codec: 'str' = 'json') -> 'TaskOutcome'`
+
+### `datakern.deploy.TaskOutcome` (clase)
+
+TaskOutcome(value: 'Any', duration_s: 'float', placement: 'dict[str, Any]' = <factory>)
+
+### `datakern.deploy.callable_ref(fn: 'Callable[..., Any]') -> 'CallableRef'`
+
+Importable reference to ``fn``; raises :class:`NotReferenceableError`.
+
+### `datakern.deploy.handle(event: 'Mapping[str, Any]', *, allowed_modules: 'Sequence[str] | None' = None) -> 'dict[str, Any]'`
+
+Execute one invocation. Never raises: errors are returned in the response.
+
+### `datakern.deploy.lambda_handler(event: 'Mapping[str, Any]', context: 'Any' = None) -> 'dict[str, Any]'`
+
+AWS Lambda entry point (allowlist from ``DATAKERN_ALLOWED_MODULES``).
+
+### `datakern.deploy.route(profile: 'ResourceProfile') -> 'RoutingDecision'`
+
+### `datakern.deploy.serve_gateway(host: 'str' = '127.0.0.1', port: 'int' = 0, *, secret: 'bytes', allowed_modules: 'Sequence[str]', policy: 'Any' = None) -> 'ThreadingHTTPServer'`
+
+Start a token-authenticated HTTP gateway in a background thread.
+
+## `datakern.telemetry` — Telemetría en tiempo real
+
+Real-time telemetry: ring buffers, frame serializers and the WebSocket server.
+
+### `datakern.telemetry.Frame` (clase)
+
+Frame(kind: 'int', seq: 'int', timestamp_ns: 'int', payload: 'bytes')
+
+### `datakern.telemetry.KIND_EVENT` (constante)
+
+`1`
+
+### `datakern.telemetry.RingBuffer` (clase)
+
+Abstract base class for generic types.
+
+- `push(self, item: 'T') -> 'int'`: Append ``item`` and return its sequence number (O(1), non-blocking).
+- `push_with(self, make: 'Callable[[int], T]') -> 'int'`: Build the item from its sequence number atomically, then append it.
+- `next_seq` *(propiedad)*
+- `read_since(self, seq: 'int') -> 'tuple[list[T], int, int]'`: Items with sequence ``>= seq``.
+- `latest(self, n: 'int' = 1) -> 'list[T]'`
+
+### `datakern.telemetry.Subscription` (clase)
+
+- `poll(self) -> 'list[bytes]'`
+- `stats(self) -> 'dict[str, Any]'`
+
+### `datakern.telemetry.TELEMETRY_AUDIENCE` (constante)
+
+`'datakern-telemetry'`
+
+### `datakern.telemetry.TelemetryServer` (clase)
+
+- `register(self, stream: 'TelemetryStream') -> 'TelemetryStream'`
+- `url` *(propiedad)*
+- `serve(self) -> 'None'`: Serve until :meth:`stop` is called (run inside your own event loop).
+- `start(self, timeout_s: 'float' = 10.0) -> 'TelemetryServer'`: Start serving in a daemon thread; ``port=0`` picks a free port (see :attr:`url`).
+- `stop(self, timeout_s: 'float' = 10.0) -> 'None'`
+
+### `datakern.telemetry.TelemetryStream` (clase)
+
+- `emit(self, payload: 'bytes', *, kind: 'int' = 0) -> 'int'`: Record a binary payload; returns its sequence number. Never blocks on I/O.
+- `emit_event(self, event: 'str', **fields: 'Any') -> 'int'`: Record a JSON lifecycle event (frame kind :data:`KIND_EVENT`). Never blocks on I/O.
+- `subscribe(self, from_seq: 'int | None' = None) -> 'Subscription'`
+
+### `datakern.telemetry.decode_frame(data: 'bytes') -> 'Frame'`
+
+### `datakern.telemetry.encode_event(event: 'str', **fields: 'Any') -> 'str'`
+
+JSON text frame for lifecycle events.
+
+### `datakern.telemetry.encode_frame(kind: 'int', seq: 'int', payload: 'bytes', *, timestamp_ns: 'int | None' = None) -> 'bytes'`

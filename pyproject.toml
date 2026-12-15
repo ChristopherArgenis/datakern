@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "datakern contributors" }]
 keywords = ["data-engineering", "data-contracts", "mlops", "lineage", "dag", "versioning"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
@@ -51,6 +51,8 @@ datakern = "datakern.cli:main"
 [project.urls]
 Homepage = "https://github.com/ChristopherArgenis/datakern"
 Issues = "https://github.com/ChristopherArgenis/datakern/issues"
+Documentation = "https://github.com/ChristopherArgenis/datakern/tree/main/docs"
+Changelog = "https://github.com/ChristopherArgenis/datakern/blob/main/CHANGELOG.md"
 
 [tool.setuptools.dynamic]
 version = { attr = "datakern.__version__.__version__" }

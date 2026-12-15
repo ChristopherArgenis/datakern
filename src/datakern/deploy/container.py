@@ -95,7 +95,7 @@ class _DirectoryTarget:
                 raise ComputeError(
                     f"{self.kind} task {ref} failed (exit {proc.returncode}): {proc.stderr.strip()[-2000:]}"
                 )
-            meta, value = read_result(task_dir)
+            meta, value = read_result(task_dir, codec)
             _raise_for(meta, f"{ref} on {self.kind}")
             return TaskOutcome(value, float(meta.get("duration_s", 0.0)), self.describe())
 

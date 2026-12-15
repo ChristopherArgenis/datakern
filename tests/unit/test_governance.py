@@ -72,6 +72,25 @@ def test_writes_to_protected_main_need_a_deploy_permission(repo, rows, contract)
     assert repo.branches()["exp/churn"] == commit.id
 
 
+def test_log_experiment_records_params_and_metrics_on_experiment_branches(repo, rows, contract):
+    DataEngineerWorkspace(repo, eng).ingest("users", rows, contract)
+    scientist = DataScientistWorkspace(repo, sci)
+    with pytest.raises(PermissionDeniedError):
+        scientist.log_experiment("on_main", params={"lr": 0.1}, metrics={"auc": 0.8})
+
+    scientist.experiment("lr")
+    commit = scientist.log_experiment("lr", params={"lr": 0.1, "depth": 3}, metrics={"auc": 0.81})
+    assert commit.metadata["metrics"] == {"auc": 0.81}
+    assert scientist.experiment_results("lr") == {
+        "experiment": "lr",
+        "param_depth": 3,
+        "param_lr": 0.1,
+        "metric_auc": 0.81,
+    }
+    with pytest.raises(PermissionDeniedError):
+        DataScientistWorkspace(repo, ana).log_experiment("x", params={}, metrics={})
+
+
 def test_custom_protected_branches(repo):
     policy = Policy.from_dict({"protected_branches": [], "roles": {"data_scientist": ["state:commit"]}})
     ws = DataScientistWorkspace(repo, sci, policy=policy)

@@ -23,9 +23,12 @@ set headers on WebSockets), as the first message ``{"token": "..."}`` within
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import socket
 import threading
+from collections import OrderedDict
 from typing import Any
 
 from datakern.core.exceptions import PermissionDeniedError
@@ -56,6 +59,7 @@ class TelemetryServer:
         auth_timeout_s: float = 5.0,
         max_clients: int = 64,
         replay: bool = False,
+        send_buffer_bytes: int | None = 256 * 1024,
     ) -> None:
         if secret is None and not insecure_no_auth:
             raise ValueError("pass secret=... (see roles.tokens) or insecure_no_auth=True explicitly")
@@ -66,10 +70,17 @@ class TelemetryServer:
         self.poll_interval_s = poll_interval_s
         self.auth_timeout_s = auth_timeout_s
         self.max_clients = max_clients
+        #: Kernel send buffer per connection. Bounding it makes a client that stops
+        #: reading exert backpressure after ~this many bytes instead of the OS
+        #: maximum (often 4 MiB), so stalled clients quickly stop costing CPU.
+        self.send_buffer_bytes = send_buffer_bytes
         #: When True, new clients first receive whatever is still in the buffer.
         self.replay = replay
         self.streams: dict[str, TelemetryStream] = {}
         self._clients = 0
+        # Wire-format cache shared by every client of a stream: each frame is
+        # decoded / re-encoded once, not once per client (fan-out cost).
+        self._wire: dict[str, OrderedDict[int, str | bytes]] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._stop: asyncio.Event | None = None
@@ -81,6 +92,7 @@ class TelemetryServer:
         if stream.name in self.streams:
             raise ValueError(f"stream {stream.name!r} already registered")
         self.streams[stream.name] = stream
+        self._wire[stream.name] = OrderedDict()
         return stream
 
     @property
@@ -133,9 +145,32 @@ class TelemetryServer:
             return
         self._clients += 1
         try:
+            sock = ws.transport.get_extra_info("socket")
+            if self.send_buffer_bytes and sock is not None:
+                with contextlib.suppress(OSError):
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, self.send_buffer_bytes)
             await self._pump(ws, stream)
         finally:
             self._clients -= 1
+
+    def _to_wire(self, stream: TelemetryStream, raw: bytes) -> str | bytes:
+        """Client message for a raw frame, computed once per frame (event loop thread only)."""
+        cache = self._wire[stream.name]
+        frame = decode_frame(raw)
+        cached = cache.get(frame.seq)
+        if cached is not None:
+            return cached
+        message: str | bytes
+        if frame.kind == KIND_EVENT:
+            event = json.loads(frame.payload)
+            event["seq"] = frame.seq
+            message = json.dumps(event, separators=(",", ":"))
+        else:
+            message = raw
+        cache[frame.seq] = message
+        while len(cache) > 2 * stream.buffer.capacity:
+            cache.popitem(last=False)
+        return message
 
     async def _pump(self, ws: Any, stream: TelemetryStream) -> None:
         import websockets
@@ -153,13 +188,7 @@ class TelemetryServer:
                     await ws.send(json.dumps({"event": "dropped", "count": sub.dropped - reported_drops}))
                     reported_drops = sub.dropped
                 for raw in frames:
-                    frame = decode_frame(raw)
-                    if frame.kind == KIND_EVENT:
-                        event = json.loads(frame.payload)
-                        event["seq"] = frame.seq
-                        await ws.send(json.dumps(event, separators=(",", ":")))
-                    else:
-                        await ws.send(raw)
+                    await ws.send(self._to_wire(stream, raw))
                 if not frames:
                     await asyncio.sleep(self.poll_interval_s)
         except websockets.ConnectionClosed:

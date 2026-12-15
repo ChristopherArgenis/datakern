@@ -1,0 +1,26 @@
+name: Propuesta
+description: Una función o mejora nueva
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problema
+      description: Qué necesitas hacer y por qué hoy no se puede (o cuesta demasiado).
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Propuesta
+      description: Cómo lo imaginas, incluida la API si aplica.
+  - type: dropdown
+    id: layer
+    attributes:
+      label: Capa
+      options:
+        - "Capa 1: ingesta, contratos, limpieza"
+        - "Capa 2: transformación, features, métricas"
+        - "Capa 3: modelos, tracking, serving"
+        - Núcleo (estado, orquestación, gobierno, telemetría)
+        - No sé

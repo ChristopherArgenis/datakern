@@ -43,6 +43,13 @@ class PlatformAdminWorkspace(RoleWorkspace):
         self._require(Permission.DEPLOY_ROLLBACK, action="rollback", target=f"{branch}->{to}")
         return self.repo.rollback(to, branch=branch, reason=reason)
 
-    def audit_log(self, *, verify: bool = True) -> list[dict[str, Any]]:
+    def audit_log(
+        self, *, verify: bool = True, anchor: tuple[int, str] | None = None
+    ) -> list[dict[str, Any]]:
         self._require(Permission.AUDIT_READ, action="read_audit_log", target=str(self.repo.root))
-        return self.repo.audit_log(verify=verify)
+        return self.repo.audit_log(verify=verify, anchor=anchor)
+
+    def audit_head(self) -> tuple[int, str]:
+        """Anchor of the audit log to store outside the repository (see ``Repository.audit_head``)."""
+        self._require(Permission.AUDIT_READ, action="read_audit_head", target=str(self.repo.root))
+        return self.repo.audit_head()

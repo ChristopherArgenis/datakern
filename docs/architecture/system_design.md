@@ -46,7 +46,8 @@ Layout en disco (`<root>/.datakern/`):
 | `logs/refs/heads/<rama>` | reflog JSONL: cada movimiento del puntero (auditoría) |
 | `objects/ab/cdef…` | `zlib(tipo + NUL + payload)`, direccionado por `SHA-256(payload)` |
 | `index.json` | área de staging: dataset → snapshot id (`null` = borrado) |
-| `lock` | lock inter-proceso (`O_CREAT|O_EXCL`) |
+| `lock` | lock inter-proceso: `flock(2)` (lo libera el kernel si el proceso muere); `O_CREAT|O_EXCL` con ruptura de locks huérfanos donde no hay `fcntl` |
+| `audit.log` | bitácora de autorización encadenada por hash (ver *Gobernanza*) |
 
 Tipos de objeto: `data` (filas), `snapshot` (esquema inferido o del contrato, estadísticas,
 referencia al contrato, manifiesto embebido) y `commit` (árbol nombre→snapshot, padres,
@@ -55,7 +56,9 @@ autor, mensaje, metadatos).
 Garantías:
 
 * **Inmutabilidad**: los objetos nunca se reescriben ni se borran; al leer se verifica que
-  el contenido coincide con su hash (`ObjectIntegrityError` si no).
+  el contenido coincide con su hash (`ObjectIntegrityError` si no). La deduplicación tampoco
+  confía a ciegas: si el objeto ya existe se verifica, y si está corrupto o fue plantado con
+  otro contenido se repara al reescribirlo.
 * **Atomicidad**: escrituras con archivo temporal + `fsync` + `os.replace`; la construcción
   del árbol y la actualización de la rama ocurren bajo un lock reentrante (hilos) + lock de
   archivo (procesos), con compare-and-swap del puntero.
@@ -86,8 +89,11 @@ repositorio.
   `deploy:rollback`.
 * **Auditoría**: cada decisión (concedida o denegada) se añade a `.datakern/audit.log` (JSONL).
   Cada entrada lleva `prev` = SHA-256 de la línea anterior; `audit_log(verify=True)` detecta
-  ediciones, borrados o reordenamientos. Limitación: la cadena no está firmada, así que quien
-  pueda reescribir el archivo entero puede regenerarla (anclar la cabeza fuera del repo: Bloque 4).
+  ediciones, borrados o reordenamientos, además de JSON inválido. Contra truncado de la cola o
+  reescritura completa: `audit_head()` devuelve `(entradas, sha256 de la última línea)`; guardado
+  fuera del repositorio (otro sistema, un ticket, un log WORM) y pasado como
+  `audit_log(anchor=...)` detecta ambos casos. La cadena no está firmada: sin ancla externa,
+  quien pueda reescribir el archivo entero puede regenerarla.
 * **Tokens** (`roles/tokens.py`): `HMAC-SHA256` sobre un payload JSON (`sub`, `roles`, `iat`,
   `exp`, `aud`, `jti`) con secreto ≥ 32 bytes, comparación en tiempo constante, audiencia
   obligatoria por servicio (`datakern-telemetry`, `datakern-serverless`) y re-validación de roles.
@@ -161,7 +167,9 @@ lado remoto sólo importa módulos de una **lista blanca** (prefijos), rechaza n
 | `ServerlessTarget` | proveedor FaaS (`LocalServerlessProvider` emulado, `HttpServerlessProvider`, `lambda_handler`) | `datakern.invoke/1` (JSON) | sólo json |
 
 *Protocolo de directorio* (`deploy/worker.py`): `task.json` + `inputs.bin` → `result.json` +
-`output.bin`; el host verifica `output_sha256`. Los errores remotos se re-lanzan como
+`output.bin`; el host verifica `output_sha256`. El códec del resultado lo decide **el host**
+(el que pidió al encolar la tarea), nunca `result.json`: un contenedor comprometido no puede
+forzar que el host deserialice pickle. `result.json` está limitado a 1 MiB y debe ser un objeto. Los errores remotos se re-lanzan como
 `RemoteExecutionError` con tipo y traceback remotos; el tiempo límite como
 `ComputeTimeoutError`.
 
@@ -192,6 +200,10 @@ propio bucle asyncio en un hilo y sólo **lee** los buffers:
   `{"token": ...}` en `auth_timeout_s`. Audiencia `datakern-telemetry` + `telemetry:read`.
   Cierres: 4401 token inválido, 4403 sin permiso, 4404 stream desconocido, 4429 demasiados
   clientes. Sin secreto el servidor no arranca salvo `insecure_no_auth=True` explícito.
+* Cada frame se convierte a su forma de red **una sola vez** y se comparte entre clientes
+  (caché acotada a 2× la capacidad del buffer): el coste por cliente es sólo el envío.
+* `send_buffer_bytes` (256 KiB por defecto) acota el búfer de envío del kernel por socket: un
+  cliente que deja de leer satura pronto su socket, pasa a perder frames y deja de costar CPU.
 
 ## CLI, CI/CD y empaquetado
 
@@ -207,9 +219,13 @@ propio bucle asyncio en un hilo y sólo **lee** los buffers:
 | `fsck` | integridad del object store + cada manifiesto embebido contra sus datos |
 | `log`, `runs` | historial de commits y de ejecuciones (linaje) |
 
-La CI (`.github/workflows/ci.yml`) tiene tres jobs: tests en Python 3.10–3.13 (ruff, mypy
+La CI (`.github/workflows/ci.yml`) tiene cinco jobs: tests en Python 3.10–3.13 (ruff, mypy
 estricto, pytest), **contratos y linaje** (lint estricto, certify/verify del dataset de referencia,
-suite adversaria, manifiestos como artefactos) y **paquete reproducible**.
+suite adversaria, manifiestos como artefactos), **cómputo híbrido y telemetría** (imagen del
+worker, integración con Docker, prototipo), **benchmarks** (`--quick --check`, resultados como
+artefacto) y **paquete reproducible**. `release.yml` se dispara sólo con un tag `v*`: repite la
+construcción reproducible, comprueba que el tag coincide con `__version__`, adjunta
+`SHA256SUMS` y publica en PyPI por *trusted publishing* (OIDC, sin tokens guardados).
 
 **Empaquetado determinista** (`tools/reproducible_build.py`): construye wheel y sdist desde una
 copia limpia de los archivos versionados en git, en un virtualenv aislado con el backend fijado
@@ -224,4 +240,21 @@ construye dos veces y exige bytes idénticos. Emite `SHA256SUMS` y `build-manife
 | 1 | 10–24 dic | ✅ paquete base, contratos, manifiestos, estado Git, interfaces por rol |
 | 2 | 26–31 dic | ✅ checkpoints por nodo y reanudación selectiva, registros de linaje, CLI, CI/CD de contratos y linaje, empaquetado determinista |
 | 3 | 2–24 ene | ✅ ejecutores proceso/contenedor/serverless + `HybridExecutor`, transporte WebSocket autenticado, tokens, ramas protegidas, promoción y auditoría encadenada, prototipo integrado (`examples/prototype.py`) |
-| 4 | febrero | baterías de estrés y caos, benchmarks, documentación, lanzamiento |
+| 4 | febrero | ✅ validación adversaria (concurrencia, `SIGKILL`, fuzzing, caos de red, auditoría de seguridad), benchmarks comparativos, casos de uso ejecutables, documentación y guías de contribución, release 0.1.0 preparado |
+
+Fuera del cronograma del documento (siguiente trabajo): las librerías de Capa 2 (evaluación
+perezosa, métricas, *feature snapshots*) y Capa 3 (tracking, drift, empaquetado y *serving*), y
+conectores de Capa 1 (parquet, bases de datos, streaming).
+
+## Validación adversaria (Bloque 4)
+
+`tests/adversary/` (marcador `adversary`) ataca cada vector del §6 y fija como regresión los
+fallos que encontró:
+
+| Batería | Qué hace | Fallo encontrado y corregido |
+| :--- | :--- | :--- |
+| `test_state_concurrency.py` | 64 hilos con 2000 operaciones mezcladas; 6 procesos `spawn` con commits y auditoría; `SIGKILL` a escritores a mitad de commit; objeto con colisión plantado | un `SIGKILL` dejaba el lock huérfano 300 s → `flock`; un objeto plantado nunca se reparaba → verificación en deduplicación |
+| `test_data_fuzz.py` | 40 semillas × 14 tipos de corrupción; 20 000 valores por la serialización canónica; 500 ingestas rechazadas | — (el estado queda byte a byte intacto y sin fugas de memoria) |
+| `test_telemetry_chaos.py` | proxy TCP con latencia, *resets* y truncado; 40 clientes saturados | re-codificación JSON por cliente (40×) → caché compartida; clientes atascados costaban CPU hasta llenar 4 MB de búfer → `SO_SNDBUF` |
+| `test_security_audit.py` | falsificación de tokens, escalada entre roles, TOCTOU de rama, manifiestos con claves inyectadas, bombas JSON, YAML con objetos Python, *path traversal*, worker comprometido, truncado de auditoría | contenedor podía forzar pickle en el host → códec decidido por el host; manifiestos aceptaban claves no firmadas → parseo estricto; objetos guardados no se des-normalizaban (`$$schema`); truncado de la auditoría indetectable → ancla `audit_head` |
+
