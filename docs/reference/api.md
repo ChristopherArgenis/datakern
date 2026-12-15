@@ -749,6 +749,7 @@ Abstract base class for generic types.
 ### `datakern.telemetry.TelemetryServer` (clase)
 
 - `register(self, stream: 'TelemetryStream') -> 'TelemetryStream'`
+- `stats(self) -> 'dict[str, int]'`: Connected clients and cumulative frames sent / dropped across all clients.
 - `url` *(propiedad)*
 - `serve(self) -> 'None'`: Serve until :meth:`stop` is called (run inside your own event loop).
 - `start(self, timeout_s: 'float' = 10.0) -> 'TelemetryServer'`: Start serving in a daemon thread; ``port=0`` picks a free port (see :attr:`url`).

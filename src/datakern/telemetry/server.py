@@ -47,6 +47,9 @@ CLOSE_OVERLOADED = 4429
 
 
 class TelemetryServer:
+    #: Frames a client may be sent before its handler yields to the others (fairness).
+    FAIR_SHARE_FRAMES = 32
+
     def __init__(
         self,
         host: str = "127.0.0.1",
@@ -78,6 +81,8 @@ class TelemetryServer:
         self.replay = replay
         self.streams: dict[str, TelemetryStream] = {}
         self._clients = 0
+        self._frames_sent = 0
+        self._frames_dropped = 0
         # Wire-format cache shared by every client of a stream: each frame is
         # decoded / re-encoded once, not once per client (fan-out cost).
         self._wire: dict[str, OrderedDict[int, str | bytes]] = {}
@@ -94,6 +99,19 @@ class TelemetryServer:
         self.streams[stream.name] = stream
         self._wire[stream.name] = OrderedDict()
         return stream
+
+    def stats(self) -> dict[str, int]:
+        """Connected clients and cumulative frames sent / dropped across all clients.
+
+        ``frames_sent`` stops growing when every client is either caught up or
+        blocked on backpressure, which makes this the signal to monitor (or to
+        wait on in tests) instead of guessing with timers.
+        """
+        return {
+            "clients": self._clients,
+            "frames_sent": self._frames_sent,
+            "frames_dropped": self._frames_dropped,
+        }
 
     @property
     def url(self) -> str:
@@ -185,10 +203,16 @@ class TelemetryServer:
             while not self._stop.is_set() and ws.state is State.OPEN:
                 frames = sub.poll()
                 if sub.dropped > reported_drops:
+                    self._frames_dropped += sub.dropped - reported_drops
                     await ws.send(json.dumps({"event": "dropped", "count": sub.dropped - reported_drops}))
                     reported_drops = sub.dropped
-                for raw in frames:
+                for i, raw in enumerate(frames, 1):
                     await ws.send(self._to_wire(stream, raw))
+                    self._frames_sent += 1
+                    if i % self.FAIR_SHARE_FRAMES == 0:
+                        # ``send`` does not yield while the socket accepts data, so a
+                        # client with a large backlog would otherwise monopolise the loop.
+                        await asyncio.sleep(0)
                 if not frames:
                     await asyncio.sleep(self.poll_interval_s)
         except websockets.ConnectionClosed:

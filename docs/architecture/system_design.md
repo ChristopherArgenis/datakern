@@ -204,6 +204,9 @@ propio bucle asyncio en un hilo y sólo **lee** los buffers:
   (caché acotada a 2× la capacidad del buffer): el coste por cliente es sólo el envío.
 * `send_buffer_bytes` (256 KiB por defecto) acota el búfer de envío del kernel por socket: un
   cliente que deja de leer satura pronto su socket, pasa a perder frames y deja de costar CPU.
+* Equidad: un handler cede el bucle cada `FAIR_SHARE_FRAMES` (32) envíos, así un cliente con
+  mucho atraso no monopoliza el servidor. `stats()` expone clientes conectados y frames
+  enviados/perdidos acumulados (para monitoreo).
 
 ## CLI, CI/CD y empaquetado
 

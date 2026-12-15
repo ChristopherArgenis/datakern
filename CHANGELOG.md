@@ -52,6 +52,8 @@ arquitectónica.
 - Los objetos guardados no se des-normalizaban al leerse (`$schema` volvía como `$$schema`).
 - El servidor de telemetría re-codificaba cada frame por cliente y los clientes atascados
   consumían CPU hasta llenar el búfer del kernel.
+- Un handler de telemetría con mucho atraso podía monopolizar el bucle de eventos: ahora cede
+  cada 32 frames. Nuevo `TelemetryServer.stats()`.
 
 [Unreleased]: https://github.com/ChristopherArgenis/datakern/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/ChristopherArgenis/datakern/releases/tag/v0.1.0

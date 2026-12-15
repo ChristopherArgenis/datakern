@@ -155,6 +155,21 @@ def telemetry(capacity: int = 512) -> Iterator[TelemetryServer]:
         yield server
 
 
+def _wait_until_quiescent(server: TelemetryServer, *, quiet_s: float = 0.5, timeout: float = 30) -> None:
+    """Wait until the server stops sending: every client is caught up or blocked."""
+    deadline = time.time() + timeout
+    last = server.stats()["frames_sent"]
+    quiet_since = time.time()
+    while time.time() < deadline:
+        time.sleep(0.05)
+        sent = server.stats()["frames_sent"]
+        if sent != last:
+            last, quiet_since = sent, time.time()
+        elif time.time() - quiet_since >= quiet_s:
+            return
+    raise AssertionError(f"server never became quiescent ({last} frames sent)")
+
+
 def _wait_for_no_clients(server: TelemetryServer, timeout: float = 10) -> None:
     deadline = time.time() + timeout
     while server._clients and time.time() < deadline:
@@ -244,20 +259,25 @@ def test_saturated_clients_cannot_starve_others_or_the_producer():
                 b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
             )
             stuck.append(sock)  # never read again
-        time.sleep(3.0)  # bounded send buffers fill up: stuck handlers now wait on backpressure
+        # Bounded send buffers fill up and every stuck handler blocks on backpressure:
+        # wait for that state (no frames sent for a while) instead of guessing a delay.
+        _wait_until_quiescent(server)
 
         async def healthy() -> float:
-            start = time.perf_counter()
             async with connect(f"{server.url}/streams/live", close_timeout=0.5) as ws:
                 await asyncio.wait_for(ws.recv(), 5)  # subscribed
+                start = time.perf_counter()
                 for _ in range(100):
                     await asyncio.wait_for(ws.recv(), 5)
-            return time.perf_counter() - start
+                return time.perf_counter() - start  # delivery only, not the close handshake
 
-        elapsed = asyncio.run(healthy())
-        # 100 frames at 5k/s take ~20 ms; allow generous scheduling noise.
-        assert elapsed < 0.5, f"healthy client starved: {elapsed:.2f}s for 100 frames"
-        assert producer.max_emit_s < 0.05
+        saturated = asyncio.run(healthy())
+        assert server.stats()["frames_sent"] > 40 * 1000  # the stuck clients really were saturated
         for sock in stuck:
             sock.close()
         _wait_for_no_clients(server)
+        alone = asyncio.run(healthy())  # same machine, same instrumentation, nobody stuck
+        # 100 frames at 5k/s arrive in ~20 ms by construction; forty saturated peers may add
+        # scheduling noise but must not turn delivery into a backlog.
+        assert saturated < max(5 * alone, alone + 0.25), (saturated, alone)
+        assert producer.max_emit_s < 0.05
