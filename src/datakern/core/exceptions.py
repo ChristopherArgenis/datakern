@@ -152,7 +152,27 @@ class CheckpointError(DAGError):
     """A node output cannot be checkpointed or a checkpoint is unusable."""
 
 
+# --------------------------------------------------------------------------- #
+# Analytics (Layer 2)
+# --------------------------------------------------------------------------- #
+class AnalyticsError(DatakernError):
+    """Base class for transformation, metric and feature-snapshot errors."""
+
+
+class ExpressionError(AnalyticsError, ValueError):
+    """An expression or query plan is invalid, or failed on a value."""
+
+
+class MetricDefinitionError(AnalyticsError, ValueError):
+    """A metric definition is malformed or conflicts with a registered one."""
+
+
+class FeatureSnapshotError(AnalyticsError):
+    """A feature snapshot is malformed, missing or not reproducible."""
+
+
 __all__ = [
+    "AnalyticsError",
     "CheckpointError",
     "ComputeError",
     "ComputeTimeoutError",
@@ -166,8 +186,11 @@ __all__ = [
     "DAGError",
     "DatakernError",
     "DirtyStateError",
+    "ExpressionError",
+    "FeatureSnapshotError",
     "LockTimeoutError",
     "ManifestIntegrityError",
+    "MetricDefinitionError",
     "NodeExecutionError",
     "NothingToCommitError",
     "ObjectIntegrityError",

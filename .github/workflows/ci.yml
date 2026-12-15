@@ -40,6 +40,8 @@ jobs:
         run: python tools/gen_api_reference.py --check
       - name: Lint every contract (strict)
         run: datakern lint-contracts configs --strict
+      - name: Lint every metric definition
+        run: datakern lint-metrics configs
       - name: Certify the reference dataset
         run: |
           datakern certify configs/contracts.default.json tests/fixtures/user_retention.csv \

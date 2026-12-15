@@ -22,7 +22,19 @@ Validate ``data`` against ``contract`` and certify it with a manifest.
 
 ### `datakern.checkout(rev: 'str', *, force: 'bool' = False) -> 'None'`
 
+### `datakern.coalesce(*exprs: 'Any') -> 'Expr'`
+
+First non-null value among ``exprs``.
+
+### `datakern.col(name: 'str') -> 'Col'`
+
+Reference a column.
+
 ### `datakern.commit(message: 'str', *, data: 'Mapping[str, Any] | None' = None, contracts: 'Mapping[str, Contract] | None' = None, **kwargs: 'Any') -> 'Commit'`
+
+### `datakern.count_rows() -> 'Expr'`
+
+Number of rows in the group (nulls included).
 
 ### `datakern.diff(base: 'str | None' = 'HEAD~1', target: 'str' = 'HEAD') -> 'StateDiff'`
 
@@ -30,15 +42,27 @@ Validate ``data`` against ``contract`` and certify it with a manifest.
 
 Validate and return the records, raising on any violation.
 
+### `datakern.hash_split(fractions: 'Mapping[str, float]', *, seed: 'int' = 0) -> 'Split'`
+
 ### `datakern.init(path: 'str | Path' = '.', **kwargs: 'Any') -> 'Repository'`
 
 Create (or open) a repository at ``path`` and make it the active one.
+
+### `datakern.lazy(name: 'str', rev: 'str' = 'HEAD') -> 'LazyFrame'`
+
+A lazy query over dataset ``name`` of the active repository, pinned to its snapshot at ``rev``.
+
+### `datakern.lit(value: 'Any') -> 'Lit'`
+
+A literal value.
 
 ### `datakern.log(rev: 'str' = 'HEAD', *, limit: 'int | None' = None) -> 'list[Commit]'`
 
 ### `datakern.open_repo(path: 'str | Path' = '.', **kwargs: 'Any') -> 'Repository'`
 
 Open an existing repository (searching upwards) and make it active.
+
+### `datakern.range_split(column: 'str', bounds: 'Mapping[str, tuple[Any, Any]]') -> 'Split'`
 
 ### `datakern.read(name: 'str', rev: 'str' = 'HEAD') -> 'list[dict[str, Any]]'`
 
@@ -63,6 +87,8 @@ Validate tabular ``data`` against a contract (or bare schema).
 ### `datakern.validate_io(*, input: 'Contract | Schema | None' = None, output: 'Contract | Schema | None' = None) -> 'Callable[[F], F]'`
 
 Decorator enforcing contracts at a function's boundaries.
+
+### `datakern.when(condition: 'Any') -> 'When'`
 
 ## `datakern.contracts` — Contratos, validación y manifiestos (Capa 1)
 
@@ -236,6 +262,7 @@ A datakern state repository rooted at ``root``.
 - `datasets(self, rev: 'str' = 'HEAD') -> 'list[str]'`
 - `snapshot(self, name: 'str', rev: 'str' = 'HEAD') -> 'Snapshot'`
 - `read(self, name: 'str', rev: 'str' = 'HEAD') -> 'Records'`: Materialize a dataset's rows at ``rev``.
+- `read_snapshot(self, snapshot_id: 'str') -> 'Records'`: Materialize the rows of a snapshot by id (immutable: same id, same rows).
 - `log(self, rev: 'str' = 'HEAD', *, limit: 'int | None' = None) -> 'list[Commit]'`: First-parent history, newest first.
 - `is_ancestor(self, ancestor: 'str', descendant: 'str') -> 'bool'`
 - `status(self) -> 'dict[str, str | None]'`: Staged changes: name -> snapshot id (``None`` marks a staged removal).
@@ -288,6 +315,10 @@ Infer a permissive (non-strict) schema from records.
 ## `datakern.core` — DAGs, motor, checkpoints, registros de ejecución y excepciones
 
 Core runtime: DAG orchestration, checkpoints, scheduling and the exception hierarchy.
+
+### `datakern.core.AnalyticsError` (excepción)
+
+Base class for transformation, metric and feature-snapshot errors.
 
 ### `datakern.core.Checkpoint` (clase)
 
@@ -373,6 +404,14 @@ ExecutionPlan(dag_name: 'str', stages: 'tuple[tuple[str, ...], ...]')
 
 - `order` *(propiedad)*
 
+### `datakern.core.ExpressionError` (excepción)
+
+An expression or query plan is invalid, or failed on a value.
+
+### `datakern.core.FeatureSnapshotError` (excepción)
+
+A feature snapshot is malformed, missing or not reproducible.
+
 ### `datakern.core.LocalCheckpointStore` (clase)
 
 Filesystem store: ``<root>/<key[:2]>/<key>`` with an integrity-checked header.
@@ -413,6 +452,10 @@ In-process store, useful for tests and notebooks.
 - `put(self, checkpoint: 'Checkpoint') -> 'None'`
 - `delete(self, key: 'str') -> 'None'`
 - `keys(self) -> 'Iterator[str]'`
+
+### `datakern.core.MetricDefinitionError` (excepción)
+
+A metric definition is malformed or conflicts with a registered one.
 
 ### `datakern.core.Node` (clase)
 
@@ -509,6 +552,254 @@ Stable hash of a callable's implementation.
 
 ### `datakern.core.plan(dag: 'DAG') -> 'ExecutionPlan'`
 
+## `datakern.analytics` — Capa 2: expresiones, consultas perezosas y matrices
+
+Layer 2 — analytics and exploration.
+
+### `datakern.analytics.AGGREGATIONS` (constante)
+
+`count`, `first`, `last`, `len`, `max`, `mean`, `median`, `min`, `n_unique`, `quantile`, `std`, `sum`, `var`
+
+### `datakern.analytics.Expr` (clase)
+
+An immutable expression tree node.
+
+- `children(self) -> 'tuple[Expr, ...]'`
+- `to_dict(self) -> 'dict[str, Any]'`
+- `output_name` *(propiedad)*: Name of the column this expression produces, if it has an obvious one.
+- `columns(self) -> 'frozenset[str]'`: Every input column the expression reads.
+- `is_aggregate` *(propiedad)*
+- `fingerprint` *(propiedad)*
+- `evaluate(self, row: 'Row') -> 'Any'`: Value of the expression for one row (or a :class:`GroupRow`).
+- `compiled(self) -> 'Fn'`
+- `same_as(self, other: 'Expr') -> 'bool'`: Structural equality (``==`` builds a comparison expression instead).
+- `alias(self, name: 'str') -> 'Expr'`
+- `is_null(self) -> 'Expr'`
+- `is_not_null(self) -> 'Expr'`
+- `fill_null(self, value: 'Any') -> 'Expr'`
+- `cast(self, dtype: 'str') -> 'Expr'`
+- `is_in(self, values: 'Iterable[Any]') -> 'Expr'`
+- `between(self, low: 'Any', high: 'Any') -> 'Expr'`: Inclusive range test.
+- `abs(self) -> 'Expr'`
+- `round(self, ndigits: 'int' = 0) -> 'Expr'`
+- `sqrt(self) -> 'Expr'`
+- `log(self) -> 'Expr'`
+- `lower(self) -> 'Expr'`
+- `upper(self) -> 'Expr'`
+- `strip(self) -> 'Expr'`
+- `str_len(self) -> 'Expr'`
+- `contains(self, substring: 'str') -> 'Expr'`
+- `startswith(self, prefix: 'str') -> 'Expr'`
+- `endswith(self, suffix: 'str') -> 'Expr'`
+- `year(self) -> 'Expr'`
+- `month(self) -> 'Expr'`
+- `day(self) -> 'Expr'`
+- `sum(self) -> 'Expr'`
+- `mean(self) -> 'Expr'`
+- `min(self) -> 'Expr'`
+- `max(self) -> 'Expr'`
+- `count(self) -> 'Expr'`: Number of non-null values.
+- `n_unique(self) -> 'Expr'`: Number of distinct non-null values.
+- `std(self) -> 'Expr'`
+- `var(self) -> 'Expr'`
+- `median(self) -> 'Expr'`
+- `quantile(self, q: 'float') -> 'Expr'`
+- `first(self) -> 'Expr'`: First non-null value in row order.
+- `last(self) -> 'Expr'`: Last non-null value in row order.
+
+### `datakern.analytics.GroupBy` (clase)
+
+- `agg(self, *exprs: 'Any', **named: 'Any') -> 'LazyFrame'`
+
+### `datakern.analytics.LazyFrame` (clase)
+
+A deferred query. Every method returns a new frame; nothing runs until :meth:`collect`.
+
+- `from_records(cls, data: 'Any') -> 'LazyFrame'`: Wrap an in-memory table (rows are copied: later edits to ``data`` do not leak in).
+- `scan(cls, repo: 'Repository', name: 'str', rev: 'str' = 'HEAD') -> 'LazyFrame'`: Scan dataset ``name`` as of ``rev``, pinned to that immutable snapshot.
+- `plan` *(propiedad)*
+- `columns` *(propiedad)*: Output columns, known without running the query.
+- `fingerprint` *(propiedad)*: SHA-256 of the logical plan, including the identity of every source.
+- `sources(self) -> 'list[dict[str, Any]]'`: Identities of the inputs (repository snapshots or in-memory tables): lineage.
+- `explain(self, *, optimized: 'bool' = True) -> 'str'`
+- `filter(self, *predicates: 'Any') -> 'LazyFrame'`
+- `select(self, *exprs: 'Any', **named: 'Any') -> 'LazyFrame'`
+- `with_columns(self, *exprs: 'Any', **named: 'Any') -> 'LazyFrame'`
+- `drop(self, *columns: 'str') -> 'LazyFrame'`
+- `rename(self, mapping: 'Mapping[str, str]') -> 'LazyFrame'`
+- `group_by(self, *keys: 'str') -> 'GroupBy'`
+- `agg(self, *exprs: 'Any', **named: 'Any') -> 'LazyFrame'`: Aggregate the whole frame into a single row.
+- `sort(self, *by: 'str', descending: 'bool | Sequence[bool]' = False, nulls_last: 'bool' = True) -> 'LazyFrame'`
+- `limit(self, n: 'int') -> 'LazyFrame'`
+- `head(self, n: 'int') -> 'LazyFrame'`
+- `slice(self, offset: 'int', length: 'int') -> 'LazyFrame'`
+- `unique(self, subset: 'Sequence[str] | None' = None) -> 'LazyFrame'`: Drop duplicate rows (by ``subset`` columns), keeping the first occurrence.
+- `join(self, other: 'LazyFrame', on: 'str | Sequence[str]', *, how: 'str' = 'inner', suffix: 'str' = '_right') -> 'LazyFrame'`
+- `concat(self, *others: 'LazyFrame') -> 'LazyFrame'`
+- `iter_rows(self, *, optimize_plan: 'bool' = True) -> 'Iterator[Record]'`
+- `collect(self, *, optimize_plan: 'bool' = True) -> 'Records'`
+- `first(self) -> 'Record | None'`
+- `count(self) -> 'int'`
+- `to_matrix(self, columns: 'Sequence[str] | None' = None, *, nulls: 'str | float' = 'error') -> 'Matrix'`: Numeric matrix of ``columns`` (default: all).
+
+### `datakern.analytics.Matrix` (clase)
+
+Row-major ``n x m`` matrix of floats with optional column names.
+
+- `from_records(cls, records: 'Iterable[Mapping[str, Any]]', columns: 'Sequence[str]', *, nulls: 'str | float' = 'error') -> 'Matrix'`
+- `shape` *(propiedad)*
+- `column(self, name: 'str') -> 'list[float]'`
+- `T` *(propiedad)*
+- `column_means(self) -> 'list[float]'`
+- `column_stds(self) -> 'list[float]'`: Sample standard deviation per column (ddof=1).
+- `standardize(self) -> 'tuple[Matrix, list[float], list[float]]'`: ``(z-scores, means, stds)``; constant columns are centred but not scaled.
+- `to_records(self) -> 'list[dict[str, float]]'`
+- `to_numpy(self) -> 'Any'`
+
+### `datakern.analytics.coalesce(*exprs: 'Any') -> 'Expr'`
+
+First non-null value among ``exprs``.
+
+### `datakern.analytics.col(name: 'str') -> 'Col'`
+
+Reference a column.
+
+### `datakern.analytics.count_rows() -> 'Expr'`
+
+Number of rows in the group (nulls included).
+
+### `datakern.analytics.explain(plan: 'Plan') -> 'str'`
+
+### `datakern.analytics.expr_from_dict(data: 'Mapping[str, Any]', *, _depth: 'int' = 0) -> 'Expr'`
+
+Rebuild an expression from :meth:`Expr.to_dict` output (strict; no code execution).
+
+### `datakern.analytics.from_records(data: 'Any') -> 'LazyFrame'`
+
+### `datakern.analytics.lit(value: 'Any') -> 'Lit'`
+
+A literal value.
+
+### `datakern.analytics.optimize(plan: 'Plan') -> 'Plan'`
+
+Rewrite ``plan`` into an equivalent, cheaper physical plan.
+
+### `datakern.analytics.scan(repo: 'Repository', name: 'str', rev: 'str' = 'HEAD') -> 'LazyFrame'`
+
+### `datakern.analytics.when(condition: 'Any') -> 'When'`
+
+## `datakern.analytics.metrics` — Capa 2: métricas declarativas versionadas
+
+Declarative, versioned metrics: one definition of every number (Layer 2).
+
+### `datakern.analytics.metrics.Metric` (clase)
+
+An aggregate over one dataset, optionally filtered, sliceable by declared dimensions.
+
+- `ref` *(propiedad)*
+- `required_columns` *(propiedad)*
+- `definition(self) -> 'dict[str, Any]'`: Everything that determines the numbers (the fingerprinted part).
+- `fingerprint` *(propiedad)*
+- `to_dict(self) -> 'dict[str, Any]'`
+- `query(self, source: 'LazyFrame', by: 'Sequence[str]' = ()) -> 'LazyFrame'`: The lazy query computing this metric over ``source``, broken down ``by``.
+
+### `datakern.analytics.metrics.MetricRegistry` (clase)
+
+The catalogue of metric definitions; refuses conflicting redefinitions.
+
+- `register(self, metric: 'AnyMetric') -> 'AnyMetric'`
+- `define(self, **definition: 'Any') -> 'AnyMetric'`: Declare and register a metric from keyword arguments (same keys as the YAML form).
+- `get(self, name: 'str', version: 'str | None' = None) -> 'AnyMetric'`
+- `versions(self, name: 'str') -> 'list[str]'`
+- `names(self) -> 'list[str]'`
+- `compute(self, name: 'str', source: 'Any', *, by: 'Sequence[str]' = (), version: 'str | None' = None, rev: 'str' = 'HEAD') -> 'MetricResult'`: Compute a metric.
+- `to_dict(self) -> 'dict[str, Any]'`
+- `from_dict(cls, data: 'Mapping[str, Any]') -> 'MetricRegistry'`
+- `load(cls, *paths: 'str | Path') -> 'MetricRegistry'`: Load YAML or JSON metric documents (``yaml.safe_load``; no code execution).
+- `to_records(self) -> 'Records'`: One row per definition, for storage as a dataset (see :data:`REGISTRY_DATASET`).
+- `from_records(cls, rows: 'Iterable[Mapping[str, Any]]') -> 'MetricRegistry'`
+- `from_repo(cls, repo: 'Repository', rev: 'str' = 'HEAD') -> 'MetricRegistry'`
+
+### `datakern.analytics.metrics.MetricResult` (clase)
+
+Values of a metric plus everything needed to reproduce them.
+
+- `value` *(propiedad)*: The single value of an undimensioned metric.
+- `lineage(self) -> 'dict[str, Any]'`
+
+### `datakern.analytics.metrics.REGISTRY_DATASET` (constante)
+
+`'metrics.registry'`
+
+### `datakern.analytics.metrics.RatioMetric` (clase)
+
+``numerator / denominator`` of two registered metrics (null when the denominator is 0 or null).
+
+- `ref` *(propiedad)*
+- `definition(self) -> 'dict[str, Any]'`
+- `fingerprint` *(propiedad)*
+- `to_dict(self) -> 'dict[str, Any]'`
+
+### `datakern.analytics.metrics.metric_from_dict(data: 'Mapping[str, Any]') -> 'AnyMetric'`
+
+Parse one declarative definition (strict: unknown keys are errors).
+
+### `datakern.analytics.metrics.parse_ref(ref: 'str') -> 'tuple[str, str | None]'`
+
+``"revenue@1.0.0"`` → ``("revenue", "1.0.0")``; ``"revenue"`` → ``("revenue", None)``.
+
+## `datakern.analytics.features` — Capa 2: feature snapshots reproducibles
+
+Frozen, reproducible feature snapshots (Layer 2).
+
+### `datakern.analytics.features.FeatureSet` (clase)
+
+Declarative recipe for a feature table keyed by ``entity``.
+
+- `feature_names` *(propiedad)*
+- `label_name` *(propiedad)*
+- `aggregated` *(propiedad)*
+- `definition(self) -> 'dict[str, Any]'`
+- `fingerprint` *(propiedad)*
+- `from_dict(cls, data: 'Mapping[str, Any]', *, contract: 'Contract | None' = None) -> 'FeatureSet'`: Rebuild from :meth:`definition` output (the contract is passed separately).
+- `query(self, source: 'LazyFrame') -> 'LazyFrame'`: The lazy query producing one row per entity: entity, features, label.
+
+### `datakern.analytics.features.FeatureSnapshot` (clase)
+
+Partitions of a feature set plus the metadata needed to reproduce them.
+
+- `frame(self, partition: 'str') -> 'LazyFrame'`
+- `materialize(self, repo: 'Repository') -> 'dict[str, Snapshot]'`: Write the partitions (certified when the set has a contract) and the metadata row.
+
+### `datakern.analytics.features.Split` (clase)
+
+How entities are assigned to partitions (see :func:`hash_split` and :func:`range_split`).
+
+- `partitions` *(propiedad)*
+- `to_dict(self) -> 'dict[str, Any]'`
+- `from_dict(cls, data: 'Mapping[str, Any]') -> 'Split'`
+- `assign(self, row: 'Mapping[str, Any]', entity: 'str') -> 'str | None'`
+
+### `datakern.analytics.features.dataset_name(feature_set: 'str', partition: 'str') -> 'str'`
+
+### `datakern.analytics.features.freeze(repo: 'Repository', feature_set: 'FeatureSet', *, rev: 'str' = 'HEAD', split: 'Split | None' = None, sample: 'float | None' = None, sample_seed: 'int' = 0) -> 'FeatureSnapshot'`
+
+Compute a feature snapshot from ``feature_set.source`` as of ``rev`` (nothing is written).
+
+### `datakern.analytics.features.hash_split(fractions: 'Mapping[str, float]', *, seed: 'int' = 0) -> 'Split'`
+
+### `datakern.analytics.features.load(repo: 'Repository', name: 'str', rev: 'str' = 'HEAD') -> 'FeatureSnapshot'`
+
+Read a committed feature snapshot (partitions + metadata) at ``rev``.
+
+### `datakern.analytics.features.meta_name(feature_set: 'str') -> 'str'`
+
+### `datakern.analytics.features.range_split(column: 'str', bounds: 'Mapping[str, tuple[Any, Any]]') -> 'Split'`
+
+### `datakern.analytics.features.verify(repo: 'Repository', name: 'str', rev: 'str' = 'HEAD') -> 'dict[str, Any]'`
+
+Rebuild a committed snapshot from its recorded inputs; raise unless it is identical.
+
 ## `datakern.roles` — Gobernanza: roles, permisos, tokens y workspaces
 
 Governance (RBAC) and role-specific workspaces.
@@ -517,10 +808,10 @@ Governance (RBAC) and role-specific workspaces.
 
 | Clave | Valor |
 | :--- | :--- |
-| `data_analyst` | `compute:interactive`, `data:read`, `deploy:reporting`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read`, `view:derive` |
-| `data_engineer` | `compute:distributed`, `compute:interactive`, `compute:serverless`, `contract:create`, `contract:mutate`, `data:read`, `data:write`, `ddl:manage`, `deploy:ingestion`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read` |
-| `data_scientist` | `compute:interactive`, `compute:serverless`, `contract:register_inference`, `data:read`, `model:register_staging`, `model:train`, `model:tune`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read` |
-| `platform_admin` | `audit:read`, `compute:distributed`, `compute:interactive`, `compute:serverless`, `contract:create`, `contract:mutate`, `contract:register_inference`, `data:read`, `data:write`, `ddl:manage`, `deploy:ingestion`, `deploy:production`, `deploy:reporting`, `deploy:rollback`, `model:register_staging`, `model:train`, `model:tune`, `policy:manage`, `quota:manage`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read`, `view:derive` |
+| `data_analyst` | `compute:interactive`, `data:read`, `deploy:reporting`, `feature:snapshot`, `metric:define`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read`, `view:derive` |
+| `data_engineer` | `compute:distributed`, `compute:interactive`, `compute:serverless`, `contract:create`, `contract:mutate`, `data:read`, `data:write`, `ddl:manage`, `deploy:ingestion`, `feature:snapshot`, `metric:define`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read` |
+| `data_scientist` | `compute:interactive`, `compute:serverless`, `contract:register_inference`, `data:read`, `feature:snapshot`, `model:register_staging`, `model:train`, `model:tune`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read` |
+| `platform_admin` | `audit:read`, `compute:distributed`, `compute:interactive`, `compute:serverless`, `contract:create`, `contract:mutate`, `contract:register_inference`, `data:read`, `data:write`, `ddl:manage`, `deploy:ingestion`, `deploy:production`, `deploy:reporting`, `deploy:rollback`, `feature:snapshot`, `metric:define`, `model:register_staging`, `model:train`, `model:tune`, `policy:manage`, `quota:manage`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read`, `view:derive` |
 
 ### `datakern.roles.DataAnalystWorkspace` (clase)
 
@@ -529,6 +820,11 @@ Every operation checks the principal's permissions before touching state.
 - `profile(self, name: 'str', rev: 'str' = 'HEAD') -> 'dict[str, Any]'`: Row count, schema and per-column statistics, without reading the data.
 - `derive_view(self, source: 'str', *, rev: 'str' = 'HEAD', where: 'Callable[[Mapping[str, Any]], bool] | None' = None, select: 'Iterable[str] | None' = None, group_by: 'Iterable[str] | None' = None, aggregations: 'Mapping[str, Aggregation] | None' = None) -> 'Records'`
 - `publish_view(self, name: 'str', rows: 'Records', *, source: 'str', message: 'str | None' = None) -> 'Commit'`: Commit a derived view, recording its source in the commit metadata.
+- `lazy(self, name: 'str', rev: 'str' = 'HEAD') -> 'LazyFrame'`: A lazy query over dataset ``name``, pinned to its snapshot at ``rev``.
+- `metrics(self, rev: 'str' = 'HEAD') -> 'MetricRegistry'`: The metric registry stored in the repository at ``rev``.
+- `define_metrics(self, definitions: 'MetricRegistry | str | Path', *, message: 'str | None' = None) -> 'Commit'`: Merge metric definitions into the repository's registry and commit it.
+- `compute_metric(self, name: 'str', *, by: 'Iterable[str]' = (), rev: 'str' = 'HEAD', version: 'str | None' = None) -> 'MetricResult'`: Compute a registered metric from the definitions and data at ``rev``.
+- `publish_metric(self, result: 'MetricResult', *, name: 'str | None' = None, message: 'str | None' = None) -> 'Commit'`: Commit a metric result as a dataset, with its full lineage in the commit metadata.
 
 ### `datakern.roles.DataEngineerWorkspace` (clase)
 
@@ -609,6 +905,7 @@ Every operation checks the principal's permissions before touching state.
 - `read(self, name: 'str', rev: 'str' = 'HEAD') -> 'Records'`
 - `branch(self, name: 'str', start: 'str' = 'HEAD', *, checkout: 'bool' = False) -> 'str'`
 - `checkout(self, rev: 'str') -> 'None'`
+- `snapshot_features(self, feature_set: 'FeatureSet', *, rev: 'str' = 'HEAD', split: 'Split | None' = None, sample: 'float | None' = None, sample_seed: 'int' = 0, message: 'str | None' = None) -> 'tuple[Commit, FeatureSnapshot]'`: Freeze ``feature_set`` from its source at ``rev`` and commit the partitions.
 
 ### `datakern.roles.acting_as(principal: 'Principal', *, policy: 'Policy | None' = None) -> 'Iterator[Principal]'`
 

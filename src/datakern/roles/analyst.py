@@ -1,19 +1,26 @@
-"""Data Analyst workspace: schema exploration, profiling and derived views (Layer 2).
+"""Data Analyst workspace: exploration, lazy queries, versioned metrics and views (Layer 2).
 
-Bloque 1 ships eager, pure-Python views. Lazy evaluation and versioned metric
-definitions arrive with the Layer 2 transformation library.
+:meth:`DataAnalystWorkspace.derive_view` is the simple eager helper;
+:meth:`~DataAnalystWorkspace.lazy` gives the full lazy query engine
+(:mod:`datakern.analytics`), and metrics come from the repository's
+versioned registry (:mod:`datakern.analytics.metrics`).
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from datakern._tabular import Records
 from datakern.roles.rbac import Permission
 from datakern.roles.workspace import RoleWorkspace
 from datakern.state.commit import Commit
+
+if TYPE_CHECKING:
+    from datakern.analytics.lazy import LazyFrame
+    from datakern.analytics.metrics import MetricRegistry, MetricResult
 
 Aggregation = tuple[str, str]  # (source column, function)
 
@@ -102,4 +109,66 @@ class DataAnalystWorkspace(RoleWorkspace):
             include_staged=False,
             deploy_permission=Permission.DEPLOY_REPORTING,
             metadata={"derived_from": source},
+        )
+
+    # -- Layer 2: lazy queries and metrics ------------------------------------------
+    def lazy(self, name: str, rev: str = "HEAD") -> LazyFrame:
+        """A lazy query over dataset ``name``, pinned to its snapshot at ``rev``."""
+        from datakern.analytics.lazy import LazyFrame
+
+        self._require(Permission.DATA_READ)
+        return LazyFrame.scan(self.repo, name, rev)
+
+    def metrics(self, rev: str = "HEAD") -> MetricRegistry:
+        """The metric registry stored in the repository at ``rev``."""
+        from datakern.analytics.metrics import MetricRegistry
+
+        self._require(Permission.DATA_READ)
+        return MetricRegistry.from_repo(self.repo, rev)
+
+    def define_metrics(
+        self, definitions: MetricRegistry | str | Path, *, message: str | None = None
+    ) -> Commit:
+        """Merge metric definitions into the repository's registry and commit it.
+
+        Fails (nothing committed) if any ``name@version`` already exists with a
+        different definition.
+        """
+        from datakern.analytics.metrics import REGISTRY_DATASET, MetricRegistry
+
+        self._require(Permission.METRIC_DEFINE, Permission.STATE_COMMIT, action="define_metrics")
+        incoming = (
+            definitions if isinstance(definitions, MetricRegistry) else MetricRegistry.load(definitions)
+        )
+        merged = MetricRegistry.from_repo(self.repo)
+        added = [m.ref for m in incoming if m.ref not in merged]
+        for metric in sorted(incoming, key=lambda m: type(m).__name__ == "RatioMetric"):
+            merged.register(metric)
+        return self._commit(
+            message or f"define metrics: {', '.join(added) or 'no new definitions'}",
+            data={REGISTRY_DATASET: merged.to_records()},
+            include_staged=False,
+            deploy_permission=Permission.DEPLOY_REPORTING,
+            metadata={"metrics_added": added},
+        )
+
+    def compute_metric(
+        self, name: str, *, by: Iterable[str] = (), rev: str = "HEAD", version: str | None = None
+    ) -> MetricResult:
+        """Compute a registered metric from the definitions and data at ``rev``."""
+        self._require(Permission.DATA_READ, action="compute_metric", target=name)
+        return self.metrics(rev).compute(name, self.repo, by=tuple(by), version=version, rev=rev)
+
+    def publish_metric(
+        self, result: MetricResult, *, name: str | None = None, message: str | None = None
+    ) -> Commit:
+        """Commit a metric result as a dataset, with its full lineage in the commit metadata."""
+        self._require(Permission.VIEW_DERIVE)
+        dataset = name or f"metric.{result.metric}"
+        return self._commit(
+            message or f"metric {result.metric}@{result.version} by {list(result.by)}",
+            data={dataset: result.rows},
+            include_staged=False,
+            deploy_permission=Permission.DEPLOY_REPORTING,
+            metadata=result.lineage(),
         )

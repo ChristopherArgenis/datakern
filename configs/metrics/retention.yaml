@@ -1,0 +1,28 @@
+# Reference metric definitions for the user_retention dataset (see configs/contracts.default.json).
+# `datakern lint-metrics configs` runs in CI: a name@version can never have two definitions.
+metrics:
+  - name: active_users
+    version: 1.0.0
+    dataset: user_retention_metrics
+    measure: {n_unique: user_id}
+    filter: [[session_count, ">", 0]]
+    description: Users with at least one session.
+    owner: analytics
+
+  - name: total_users
+    version: 1.0.0
+    dataset: user_retention_metrics
+    measure: {count_rows: true}
+    owner: analytics
+
+  - name: activation_rate
+    version: 1.0.0
+    ratio: {numerator: active_users@1.0.0, denominator: total_users@1.0.0}
+    unit: ratio
+    description: Share of users that came back at least once.
+
+  - name: expected_churn
+    version: 1.0.0
+    dataset: user_retention_metrics
+    measure: {mean: churn_probability}
+    unit: probability

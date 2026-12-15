@@ -35,6 +35,8 @@ class Permission(str, Enum):
     CONTRACT_REGISTER_INFERENCE = "contract:register_inference"
     DDL_MANAGE = "ddl:manage"
     VIEW_DERIVE = "view:derive"
+    METRIC_DEFINE = "metric:define"
+    FEATURE_SNAPSHOT = "feature:snapshot"
     # Data & state
     DATA_READ = "data:read"
     DATA_WRITE = "data:write"
@@ -82,6 +84,8 @@ DEFAULT_GRANTS: dict[Role, frozenset[Permission]] = {
             P.COMPUTE_SERVERLESS,
             P.TELEMETRY_READ,
             P.DEPLOY_INGESTION,
+            P.METRIC_DEFINE,
+            P.FEATURE_SNAPSHOT,
         }
     ),
     Role.DATA_ANALYST: frozenset(
@@ -94,6 +98,8 @@ DEFAULT_GRANTS: dict[Role, frozenset[Permission]] = {
             P.COMPUTE_INTERACTIVE,
             P.TELEMETRY_READ,
             P.DEPLOY_REPORTING,
+            P.METRIC_DEFINE,
+            P.FEATURE_SNAPSHOT,
         }
     ),
     Role.DATA_SCIENTIST: frozenset(
@@ -109,6 +115,7 @@ DEFAULT_GRANTS: dict[Role, frozenset[Permission]] = {
             P.COMPUTE_SERVERLESS,
             P.TELEMETRY_READ,
             P.MODEL_REGISTER_STAGING,
+            P.FEATURE_SNAPSHOT,
         }
     ),
     Role.PLATFORM_ADMIN: frozenset(Permission),

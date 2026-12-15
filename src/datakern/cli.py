@@ -131,6 +131,60 @@ def cmd_lint_contracts(args: argparse.Namespace) -> int:
     return FAILED if errors else OK
 
 
+def cmd_lint_metrics(args: argparse.Namespace) -> int:
+    """Every metric document parses, ratios resolve, and no name@version has two definitions."""
+    from datakern.analytics.metrics import MetricRegistry, metric_from_dict
+    from datakern.core.exceptions import MetricDefinitionError
+
+    files: list[Path] = []
+    for raw in args.paths:
+        p = Path(raw)
+        if p.is_dir():
+            files.extend(sorted(f for f in p.rglob("*") if f.suffix in (".yaml", ".yml", ".json")))
+        else:
+            files.append(p)
+    errors: list[str] = []
+    documents: list[tuple[Path, list[Any]]] = []
+    for file in files:
+        try:
+            text = file.read_text(encoding="utf-8")
+            if file.suffix == ".json":
+                data = json.loads(text)
+            else:
+                import yaml
+
+                data = yaml.safe_load(text)
+        except Exception as exc:  # unreadable or malformed document
+            errors.append(f"{file}: unreadable ({exc})")
+            continue
+        if not isinstance(data, dict) or "metrics" not in data:
+            continue  # not a metrics document (e.g. a contract)
+        if set(data) != {"metrics"} or not isinstance(data["metrics"], list):
+            errors.append(f"{file}: a metrics document is {{'metrics': [ ... ]}}")
+            continue
+        documents.append((file, data["metrics"]))
+    registry = MetricRegistry()
+    origin: dict[str, Path] = {}
+    parsed: list[tuple[Path, Any]] = []
+    for file, items in documents:
+        for item in items:
+            try:
+                parsed.append((file, metric_from_dict(item)))
+            except MetricDefinitionError as exc:
+                errors.append(f"{file}: {exc}")
+    for file, metric in sorted(parsed, key=lambda fm: type(fm[1]).__name__ == "RatioMetric"):
+        try:
+            registry.register(metric)
+            origin.setdefault(metric.ref, file)
+        except MetricDefinitionError as exc:
+            where = origin.get(metric.ref)
+            errors.append(f"{file}: {exc}" + (f" (first defined in {where})" if where else ""))
+    for e in errors:
+        print(f"error: {e}")
+    print(f"{len(registry)} metric(s) checked in {len(documents)} document(s), {len(errors)} error(s)")
+    return FAILED if errors else OK
+
+
 # --------------------------------------------------------------------------- #
 # repository
 # --------------------------------------------------------------------------- #
@@ -217,6 +271,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("paths", nargs="+")
     p.add_argument("--strict", action="store_true", help="treat warnings as errors")
     p.set_defaults(func=cmd_lint_contracts)
+
+    p = sub.add_parser("lint-metrics", help="lint metric definition files and directories")
+    p.add_argument("paths", nargs="+")
+    p.set_defaults(func=cmd_lint_metrics)
 
     for name, func, helptext in (
         ("fsck", cmd_fsck, "verify repository integrity and manifests"),

@@ -5,6 +5,23 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Unreleased]
 
+### Capa 2 — Analítica y exploración
+- `datakern.analytics`: expresiones (`col`, `lit`, `when`, `coalesce`, `count_rows`) con nulos
+  estilo SQL, serialización canónica y huella.
+- `LazyFrame` con plan lógico validado, ejecución en streaming y optimizador (*predicate
+  pushdown* por prefijos y a ambos lados de uniones `inner`, poda de columnas, Top-K estable);
+  `explain()`, `fingerprint` y `sources()`; `dk.lazy(nombre)` fijado a un *snapshot*.
+- `Matrix` en Python puro con `to_numpy()` opcional.
+- Métricas declarativas versionadas: `Metric`, `RatioMetric`, `MetricRegistry`; conflictos por
+  `name@version` rechazados, dimensiones declaradas, linaje en los resultados.
+- *Feature snapshots*: `FeatureSet`, `hash_split`, `range_split`, muestreo determinista,
+  metadatos de muestreo, certificación opcional por contrato, `load` y `verify`.
+- Workspaces: `lazy`, `metrics`, `define_metrics`, `compute_metric`, `publish_metric` (analista)
+  y `snapshot_features`; permisos `metric:define` y `feature:snapshot`.
+- CLI `datakern lint-metrics`; métricas de referencia en `configs/metrics/`.
+- Fuzzing del optimizador (`tests/adversary/test_optimizer_fuzz.py`) y caso de uso
+  `examples/use_cases/analytics_layer2.py`.
+
 ## [0.1.0] — sin publicar
 
 Primera versión pública. Implementa los cuatro bloques del cronograma de la especificación

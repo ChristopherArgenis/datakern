@@ -11,6 +11,7 @@ import datakern                      -> API superior (src/datakern/__init__.py)
 ├── state/       Motor de estados tipo Git (object store, commits, ramas, diff, rollback)
 ├── roles/       RBAC, tokens firmados, ramas protegidas, auditoría, workspaces por rol
 ├── core/        Orquestador DAG, checkpoints, registros de ejecución, scheduler, engine, excepciones
+├── analytics/   Capa 2: expresiones, LazyFrame + optimizador, Matrix, métricas, feature snapshots
 ├── telemetry/   Ring buffer, framing binario/JSON, servidor WebSocket autenticado
 └── deploy/      Router híbrido, worker, targets proceso/contenedor/serverless, HybridExecutor
 ```
@@ -208,6 +209,35 @@ propio bucle asyncio en un hilo y sólo **lee** los buffers:
   mucho atraso no monopoliza el servidor. `stats()` expone clientes conectados y frames
   enviados/perdidos acumulados (para monitoreo).
 
+## Analítica (`datakern/analytics`, Capa 2)
+
+Guía de uso: [`docs/guides/capa2.md`](../guides/capa2.md). Depende de `core.exceptions`,
+`_canonical`, `contracts` y `state`; `roles` la importa de forma perezosa.
+
+- **`expr.py`**: árbol de expresiones inmutable (`Col`, `Lit`, `BinOp`, `Unary`, `Func`, `Case`,
+  `Alias`, `Agg`). Cada nodo se compila una vez a un *closure* y se cachea; los nulos se
+  propagan como en SQL y los errores de tipo lanzan `ExpressionError`. `to_dict()` da una forma
+  canónica, y de ahí la huella; `expr_from_dict` la reconstruye con una lista blanca de nodos,
+  sin `eval` y con profundidad máxima de 256.
+- **`lazy.py`**: plan lógico de nodos congelados (`Scan`, `Filter`, `Select`, `WithColumns`,
+  `Aggregate`, `Sort`, `Limit`, `Distinct`, `Join`, `Rename`, `Concat`); cada nodo calcula su
+  esquema al construirse. `optimize = pushdown → prune → topk`: el *pushdown* mueve solo un
+  prefijo de la conjunción y reparte entre los dos lados de una unión `inner`; la poda propaga
+  las columnas requeridas hasta el `Scan`; `Sort+Limit` pasa a `TopK` con montículo estable.
+  La ejecución es un generador por nodo. Un `Scan` de repositorio guarda el id del *snapshot*,
+  y la huella del plan incluye esa identidad.
+- **`matrix.py`**: álgebra densa mínima en Python puro y `to_numpy()` opcional.
+- **`metrics.py`**: `Metric` y `RatioMetric` con huella sobre la definición canónica (sin los
+  campos de documentación). `MetricRegistry` rechaza un `name@version` repetido con otra huella;
+  se persiste como dataset `metrics.registry` y la huella se verifica al cargar.
+- **`features.py`**: `FeatureSet` → consulta perezosa; `freeze` valida la entidad, aplica
+  muestreo y *split* por SHA-256 y calcula los metadatos. `FeatureSnapshot.materialize` escribe
+  `features.<n>.<partición>` y `features.<n>.meta`, certificados si hay contrato. `verify`
+  recalcula desde el *snapshot* fijado de la fuente.
+
+Permisos nuevos: `metric:define` (ingeniero, analista, admin) y `feature:snapshot` (ingeniero,
+analista, científico, admin).
+
 ## CLI, CI/CD y empaquetado
 
 `datakern` (o `python -m datakern`) expone, con códigos de salida pensados para CI
@@ -245,9 +275,10 @@ construye dos veces y exige bytes idénticos. Emite `SHA256SUMS` y `build-manife
 | 3 | 2–24 ene | ✅ ejecutores proceso/contenedor/serverless + `HybridExecutor`, transporte WebSocket autenticado, tokens, ramas protegidas, promoción y auditoría encadenada, prototipo integrado (`examples/prototype.py`) |
 | 4 | febrero | ✅ validación adversaria (concurrencia, `SIGKILL`, fuzzing, caos de red, auditoría de seguridad), benchmarks comparativos, casos de uso ejecutables, documentación y guías de contribución, release 0.1.0 preparado |
 
-Fuera del cronograma del documento (siguiente trabajo): las librerías de Capa 2 (evaluación
-perezosa, métricas, *feature snapshots*) y Capa 3 (tracking, drift, empaquetado y *serving*), y
-conectores de Capa 1 (parquet, bases de datos, streaming).
+| Capa 2 | — | ✅ evaluación perezosa con optimizador, métricas declarativas versionadas, *feature snapshots* reproducibles |
+
+Fuera del cronograma del documento (siguiente trabajo): las librerías de Capa 3 (tracking,
+drift, empaquetado y *serving*) y conectores de Capa 1 (parquet, bases de datos, streaming).
 
 ## Validación adversaria (Bloque 4)
 

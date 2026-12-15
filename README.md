@@ -9,8 +9,8 @@ datos complejos bajo un único punto de entrada: `import datakern`.
 
 > Estado: **0.1.0 (alpha)**. El núcleo está completo: contratos, estado tipo Git, orquestación
 > con checkpoints, cómputo híbrido, telemetría en vivo y gobierno, validado con suites
-> adversarias y benchmarks. Las librerías de Capa 2 (features y métricas) y Capa 3 (tracking,
-> drift y serving) todavía son mínimas.
+> adversarias y benchmarks. La Capa 2 (consultas perezosas, métricas versionadas y *feature
+> snapshots*) está implementada; la Capa 3 (tracking, drift y serving) sigue pendiente.
 
 ## Instalación
 
@@ -63,9 +63,37 @@ dk.checkout("main")
 | CLI para CI (`validate`, `certify`, `verify`, `lint-contracts`, `fsck`) | `datakern.cli` | ✅ Bloque 2 |
 | Telemetría WebSocket autenticada | `datakern.telemetry` | ✅ Bloque 3 |
 | Infraestructura híbrida (proceso · Docker · serverless) | `datakern.deploy` | ✅ Bloque 3 |
+| Capa 2 · Consultas perezosas, métricas versionadas, *feature snapshots* | `datakern.analytics` | ✅ Capa 2 |
+| Capa 3 · Tracking, drift, empaquetado y *serving* | — | ⏳ pendiente |
 
 Más detalle en [`docs/architecture/system_design.md`](docs/architecture/system_design.md) y
 [`docs/architecture/data_contracts_spec.md`](docs/architecture/data_contracts_spec.md).
+
+## Analítica (Capa 2)
+
+```python
+from datakern import col, count_rows
+
+q = (
+    dk.lazy("orders")                          # fijado al snapshot actual
+    .join(dk.lazy("customers"), on="customer_id")
+    .filter((col("status") == "paid") & (col("country") == "MX"))
+    .group_by("day")
+    .agg(col("amount").sum().alias("revenue"), count_rows().alias("orders"))
+)
+print(q.explain())     # filtros debajo de la unión, columnas podadas
+q.collect()
+
+reg = dk.MetricRegistry.load(["configs/metrics"])   # name@version: una sola definición
+reg.compute("activation_rate", dk.repo()).value
+
+fs = dk.FeatureSet(name="value", version="1.0.0", source="orders", entity="customer_id",
+                   features={"spend": col("amount").sum(), "orders": count_rows()})
+dk.DataAnalystWorkspace(dk.repo(), principal).snapshot_features(
+    fs, split=dk.hash_split({"train": 0.8, "test": 0.2}, seed=1))
+```
+
+Guía completa: [docs/guides/capa2.md](docs/guides/capa2.md).
 
 ## Pipelines con reanudación
 
@@ -130,6 +158,7 @@ admin.audit_log(anchor=anchor)          # ...y detecta truncados o reescrituras 
 | [`certified_etl.py`](examples/use_cases/certified_etl.py) | deriva de esquema rechazada, evolución del contrato, alertas estadísticas y rollback |
 | [`ml_experiment.py`](examples/use_cases/ml_experiment.py) | experimentos en ramas aisladas, `log_experiment`, contrato de inferencia y promoción gobernada |
 | [`live_inference.py`](examples/use_cases/live_inference.py) | telemetría binaria por predicción y alerta de deriva en vivo por WebSocket |
+| [`analytics_layer2.py`](examples/use_cases/analytics_layer2.py) | consulta perezosa optimizada, métricas versionadas con conflicto rechazado y *feature snapshot* estable ante datos nuevos |
 
 Explicación paso a paso en la [guía de casos de uso](docs/guides/use_cases.md).
 
@@ -154,6 +183,7 @@ datakern validate configs/contracts.default.json data.csv
 datakern certify configs/contracts.default.json data.csv -o data.manifest.json
 datakern verify data.manifest.json data.csv
 datakern lint-contracts configs --strict
+datakern lint-metrics configs
 ```
 
 ## Desarrollo

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from datakern._tabular import Records
 from datakern.contracts.schema import Schema
@@ -10,6 +10,9 @@ from datakern.core.exceptions import PermissionDeniedError
 from datakern.roles.rbac import Permission, Policy, Principal
 from datakern.state.commit import Commit
 from datakern.state.repository import Repository
+
+if TYPE_CHECKING:
+    from datakern.analytics.features import FeatureSet, FeatureSnapshot, Split
 
 
 class RoleWorkspace:
@@ -89,6 +92,40 @@ class RoleWorkspace:
             self._require(deploy_permission, action="write_protected_branch", target=branch)
         kwargs.setdefault("author", self.principal.name)
         return self.repo.commit(message, expected_branch=branch, **kwargs)
+
+    # Layer 2: frozen feature snapshots ------------------------------- #
+    def snapshot_features(
+        self,
+        feature_set: FeatureSet,
+        *,
+        rev: str = "HEAD",
+        split: Split | None = None,
+        sample: float | None = None,
+        sample_seed: int = 0,
+        message: str | None = None,
+    ) -> tuple[Commit, FeatureSnapshot]:
+        """Freeze ``feature_set`` from its source at ``rev`` and commit the partitions.
+
+        On a protected branch this is a publication and needs ``deploy:reporting``
+        (or ``deploy:ingestion``); scientists freeze features on experiment branches.
+        """
+        from datakern.analytics.features import freeze
+
+        self._require(Permission.FEATURE_SNAPSHOT, Permission.DATA_READ, action="snapshot_features",
+                      target=feature_set.name)  # fmt: skip
+        snap = freeze(self.repo, feature_set, rev=rev, split=split, sample=sample, sample_seed=sample_seed)
+        deploy = Permission.DEPLOY_REPORTING
+        if not self.can(deploy) and self.can(Permission.DEPLOY_INGESTION):
+            deploy = Permission.DEPLOY_INGESTION
+        parts = ", ".join(f"{p}={info['rows']}" for p, info in snap.metadata["partitions"].items())
+        commit = self._commit(
+            message or f"feature snapshot {feature_set.name}@{feature_set.version} ({parts})",
+            snapshots=snap.materialize(self.repo),
+            include_staged=False,
+            deploy_permission=deploy,
+            metadata={"feature_snapshot": snap.metadata},
+        )
+        return commit, snap
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(principal={self.principal.name!r}, repo={str(self.repo.root)!r})"

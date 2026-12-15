@@ -16,6 +16,11 @@ Single entry point::
     dk.branch("exp_feature_v2", checkout=True)
     print(dk.diff("main", "exp_feature_v2").summary())
     dk.rollback("HEAD~1", branch="main")
+
+    # Layer 2: lazy queries, versioned metrics, frozen feature snapshots
+    top = dk.lazy("users").filter(dk.col("sessions") > 3).group_by("country").agg(
+        dk.col("user_id").n_unique().alias("active"))
+    print(top.explain()); rows = top.collect()
 """
 
 from __future__ import annotations
@@ -26,6 +31,9 @@ from pathlib import Path
 from typing import Any
 
 from datakern.__version__ import __version__
+from datakern.analytics import LazyFrame, Matrix, coalesce, col, count_rows, lit, when
+from datakern.analytics.features import FeatureSet, hash_split, range_split
+from datakern.analytics.metrics import Metric, MetricRegistry, RatioMetric
 from datakern.contracts import (
     CONTRACT_SCHEMA_URI,
     Contract,
@@ -44,10 +52,14 @@ from datakern.contracts import (
 )
 from datakern.core import DAG, Engine, RunResult
 from datakern.core.exceptions import (
+    AnalyticsError,
     ContractDefinitionError,
     ContractViolationError,
     DatakernError,
+    ExpressionError,
+    FeatureSnapshotError,
     ManifestIntegrityError,
+    MetricDefinitionError,
     PermissionDeniedError,
     StateError,
 )
@@ -130,6 +142,11 @@ def read(name: str, rev: str = "HEAD") -> list[dict[str, Any]]:
     return repo().read(name, rev)
 
 
+def lazy(name: str, rev: str = "HEAD") -> LazyFrame:
+    """A lazy query over dataset ``name`` of the active repository, pinned to its snapshot at ``rev``."""
+    return LazyFrame.scan(repo(), name, rev)
+
+
 def run(dag: DAG, **kwargs: Any) -> RunResult:
     """Run ``dag`` with checkpoints and lineage stored in the active repository."""
     engine: Engine = repo().engine(kwargs.pop("executor", None), telemetry=kwargs.pop("telemetry", None))
@@ -142,6 +159,10 @@ def rollback(to: str = "HEAD~1", *, branch: str | None = None, reason: str | Non
 
 __all__ = [
     "CONTRACT_SCHEMA_URI",
+    "AnalyticsError",
+    "ExpressionError",
+    "FeatureSnapshotError",
+    "MetricDefinitionError",
     "DAG",
     "Commit",
     "Contract",
@@ -149,6 +170,12 @@ __all__ = [
     "ContractViolationError",
     "DataAnalystWorkspace",
     "DataEngineerWorkspace",
+    "FeatureSet",
+    "LazyFrame",
+    "Matrix",
+    "Metric",
+    "MetricRegistry",
+    "RatioMetric",
     "DataScientistWorkspace",
     "DataType",
     "DatakernError",
@@ -177,12 +204,19 @@ __all__ = [
     "branch",
     "build_manifest",
     "checkout",
+    "coalesce",
+    "col",
     "commit",
+    "count_rows",
     "diff",
     "enforce",
+    "hash_split",
     "init",
+    "lazy",
+    "lit",
     "log",
     "open_repo",
+    "range_split",
     "read",
     "repo",
     "requires",
@@ -190,4 +224,5 @@ __all__ = [
     "run",
     "validate",
     "validate_io",
+    "when",
 ]

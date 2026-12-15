@@ -495,6 +495,12 @@ class Repository:
         _, payload = self._read_object(snap.data_hash, "data")
         return decode_records(payload)
 
+    def read_snapshot(self, snapshot_id: str) -> Records:
+        """Materialize the rows of a snapshot by id (immutable: same id, same rows)."""
+        snap = self.get_snapshot_by_id(snapshot_id)
+        _, payload = self._read_object(snap.data_hash, "data")
+        return decode_records(payload)
+
     def log(self, rev: str = "HEAD", *, limit: int | None = None) -> list[Commit]:
         """First-parent history, newest first."""
         if rev == "HEAD" and self.head_commit_id() is None:

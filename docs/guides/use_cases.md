@@ -1,6 +1,6 @@
 # Casos de uso
 
-Tres escenarios completos y ejecutables en `examples/use_cases/`. Cada uno es un script
+Cuatro escenarios completos y ejecutables en `examples/use_cases/`. Cada uno es un script
 autocontenido (sin datos externos) con una función `main()` que devuelve un resumen; la CI los
 ejecuta como pruebas de integración (`tests/integration/test_use_cases.py`).
 
@@ -8,6 +8,7 @@ ejecuta como pruebas de integración (`tests/integration/test_use_cases.py`).
 PYTHONPATH=src python examples/use_cases/certified_etl.py
 PYTHONPATH=src python examples/use_cases/ml_experiment.py
 PYTHONPATH=src python examples/use_cases/live_inference.py
+PYTHONPATH=src python examples/use_cases/analytics_layer2.py
 ```
 
 ## 1. ETL certificado (`certified_etl.py`)
@@ -72,3 +73,26 @@ emit p99: 9.5 us (hot path never touches the socket)
 
 El monitor de deriva del ejemplo es deliberadamente simple (prueba z sobre la media de una
 ventana). Un módulo de deriva completo pertenece a la Capa 3, aún pendiente.
+
+## 4. Analítica gobernada (`analytics_layer2.py`)
+
+**Problema**: cada equipo calcula "ingreso" a su manera, las consultas exploratorias leen datos
+que cambian bajo sus pies y los conjuntos de entrenamiento no se pueden reconstruir.
+
+| Paso | Rol | API |
+| :--- | :--- | :--- |
+| `orders` y `customers` certificados en `main` | ingeniería | `ingest` |
+| Ingreso diario en MX con una consulta perezosa: ambos filtros bajan por debajo de la unión y se poda una columna | análisis | `lazy`, `explain`, `collect` |
+| `revenue@1.0.0` (bruto) y `paid_orders` declarados; otra analista intenta redefinir `revenue@1.0.0` y se **rechaza**; el cambio entra como `revenue@1.1.0` (neto) y ambos siguen calculables | análisis | `define_metrics`, `compute_metric` |
+| `aov = revenue@1.1.0 / paid_orders@1.0.0` por día, publicado con su linaje | análisis | `publish_metric` |
+| *Feature snapshot* por cliente con *split* por hash; llegan pedidos del día 3: el *snapshot* anterior sigue verificable y ningún cliente cambia de partición | análisis | `snapshot_features`, `verify` |
+| El científico carga la partición `train` como matriz en su rama de experimento | ciencia | `load`, `to_matrix` |
+
+```text
+conflicting definition refused: revenue@1.0.0 is already defined differently (…): publish a new version
+revenue gross=18008.90 net=15707.38; aov by day published -> 5eac143c3c0d
+new snapshot: 35 new customers, 0 moved partition
+train matrix (129, 3)
+```
+
+Detalle de las tres piezas en la [guía de Capa 2](capa2.md).

@@ -1,6 +1,6 @@
 PYTHON ?= python3
 
-.PHONY: install dev test unit integration adversary lint format typecheck lint-contracts check bench api-docs use-cases prototype worker-image dist dist-check clean
+.PHONY: install dev test unit integration adversary lint format typecheck lint-contracts lint-metrics check bench api-docs use-cases prototype worker-image dist dist-check clean
 
 install:
 	$(PYTHON) -m pip install -e .
@@ -33,7 +33,10 @@ typecheck:
 lint-contracts:
 	$(PYTHON) -m datakern lint-contracts configs --strict
 
-check: lint typecheck lint-contracts test
+lint-metrics:
+	$(PYTHON) -m datakern lint-metrics configs
+
+check: lint typecheck lint-contracts lint-metrics test
 
 bench:
 	PYTHONPATH=src $(PYTHON) benchmarks/run.py --quick --check
@@ -45,6 +48,7 @@ use-cases:
 	PYTHONPATH=src $(PYTHON) examples/use_cases/certified_etl.py
 	PYTHONPATH=src $(PYTHON) examples/use_cases/ml_experiment.py
 	PYTHONPATH=src $(PYTHON) examples/use_cases/live_inference.py
+	PYTHONPATH=src $(PYTHON) examples/use_cases/analytics_layer2.py
 
 prototype:
 	PYTHONPATH=src $(PYTHON) examples/prototype.py

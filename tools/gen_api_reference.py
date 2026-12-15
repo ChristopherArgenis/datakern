@@ -23,6 +23,9 @@ PACKAGES = {
     "datakern.contracts": "Contratos, validación y manifiestos (Capa 1)",
     "datakern.state": "Estado tipo Git para datasets",
     "datakern.core": "DAGs, motor, checkpoints, registros de ejecución y excepciones",
+    "datakern.analytics": "Capa 2: expresiones, consultas perezosas y matrices",
+    "datakern.analytics.metrics": "Capa 2: métricas declarativas versionadas",
+    "datakern.analytics.features": "Capa 2: feature snapshots reproducibles",
     "datakern.roles": "Gobernanza: roles, permisos, tokens y workspaces",
     "datakern.deploy": "Cómputo híbrido: proceso, contenedor, serverless",
     "datakern.telemetry": "Telemetría en tiempo real",
@@ -71,6 +74,8 @@ def _render_constant(obj: object) -> str:
                 shown = f"`{_plain(value)}`"
             rows.append(f"| `{_plain(key)}` | {shown} |")
         return "\n".join(rows)
+    if isinstance(obj, (set, frozenset)):
+        return ", ".join(f"`{v}`" for v in sorted(map(_plain, obj)))
     return f"`{obj!r}`"
 
 

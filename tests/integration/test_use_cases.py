@@ -9,6 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples" / "use_cases"))
 
+import analytics_layer2
 import certified_etl
 import ml_experiment
 
@@ -53,3 +54,17 @@ def test_live_inference():
     assert len(r["drift_alerts"]) == 1
     assert r["shift_at"] <= r["alert_at"] < r["shift_at"] + 100  # detected within one window
     assert r["drift_alerts"][0]["feature"] == "support_tickets"
+
+
+def test_analytics_layer2(tmp_path):
+    r = analytics_layer2.main(str(tmp_path), verbose=False)
+    assert r["filters_pushed_below_join"]
+    assert [row["day"] for row in r["mx_revenue_by_day"]] == [1, 2]
+    assert r["conflict_refused"] and r["revenue_versions"] == ["1.0.0", "1.1.0"]
+    assert r["gross"] > r["net"] > 0
+    lineage = r["aov_lineage"]
+    assert lineage["metric"] == "aov@1.0.0" and lineage["metric_fingerprint"] and lineage["sources"]
+    assert all(row["aov"] > 0 for row in r["aov_by_day"])
+    assert r["verified_after_new_data"]
+    assert r["new_entities"] > 0 and r["moved_entities"] == 0
+    assert r["train_shape"] == (r["train_rows"], 3)
