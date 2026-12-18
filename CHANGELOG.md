@@ -26,7 +26,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ### Corregido
 - La lectura de un paquete de modelo con CRC o stream comprimido corrupto lanzaba
-  `zipfile.BadZipFile` en lugar de `PackageIntegrityError` (encontrado por *fuzzing*).
+  `zipfile.BadZipFile` en lugar de `PackageIntegrityError`, y en Python 3.10/3.11 un bit de
+  cifrado volteado lanzaba `RuntimeError` (ambos encontrados por *fuzzing*).
 
 ### Capa 2 — Analítica y exploración
 - `datakern.analytics`: expresiones (`col`, `lit`, `when`, `coalesce`, `count_rows`) con nulos

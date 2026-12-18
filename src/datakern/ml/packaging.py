@@ -43,7 +43,17 @@ MAX_PACKAGE_BYTES = 256 * 1024 * 1024
 STATE, PICKLE = "state", "pickle"
 _FILES = {"contract.json", "transform.json", "environment.json", "lineage.json", "metadata.json"}
 _ZIP_DATE = (1980, 1, 1, 0, 0, 0)
-_ZIP_ERRORS = (zipfile.BadZipFile, zlib.error, OSError, EOFError, ValueError, NotImplementedError, KeyError)
+# RuntimeError: Python < 3.12 raises it for an entry whose "encrypted" flag bit is set.
+_ZIP_ERRORS = (
+    zipfile.BadZipFile,
+    zlib.error,
+    OSError,
+    EOFError,
+    ValueError,
+    NotImplementedError,
+    KeyError,
+    RuntimeError,
+)
 
 
 def _json(value: Any) -> bytes:
