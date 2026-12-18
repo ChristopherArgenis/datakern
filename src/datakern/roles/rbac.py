@@ -48,6 +48,7 @@ class Permission(str, Enum):
     COMPUTE_SERVERLESS = "compute:serverless"
     MODEL_TRAIN = "model:train"
     MODEL_TUNE = "model:tune"
+    MODEL_INVOKE = "model:invoke"
     # Observability
     TELEMETRY_READ = "telemetry:read"
     # Deployment
@@ -86,6 +87,7 @@ DEFAULT_GRANTS: dict[Role, frozenset[Permission]] = {
             P.DEPLOY_INGESTION,
             P.METRIC_DEFINE,
             P.FEATURE_SNAPSHOT,
+            P.MODEL_INVOKE,
         }
     ),
     Role.DATA_ANALYST: frozenset(
@@ -100,6 +102,7 @@ DEFAULT_GRANTS: dict[Role, frozenset[Permission]] = {
             P.DEPLOY_REPORTING,
             P.METRIC_DEFINE,
             P.FEATURE_SNAPSHOT,
+            P.MODEL_INVOKE,
         }
     ),
     Role.DATA_SCIENTIST: frozenset(
@@ -116,6 +119,7 @@ DEFAULT_GRANTS: dict[Role, frozenset[Permission]] = {
             P.TELEMETRY_READ,
             P.MODEL_REGISTER_STAGING,
             P.FEATURE_SNAPSHOT,
+            P.MODEL_INVOKE,
         }
     ),
     Role.PLATFORM_ADMIN: frozenset(Permission),

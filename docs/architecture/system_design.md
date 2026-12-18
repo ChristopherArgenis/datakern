@@ -12,6 +12,7 @@ import datakern                      -> API superior (src/datakern/__init__.py)
 ├── roles/       RBAC, tokens firmados, ramas protegidas, auditoría, workspaces por rol
 ├── core/        Orquestador DAG, checkpoints, registros de ejecución, scheduler, engine, excepciones
 ├── analytics/   Capa 2: expresiones, LazyFrame + optimizador, Matrix, métricas, feature snapshots
+├── ml/          Capa 3: tracking, validación, paquetes de modelo, registro, serving
 ├── telemetry/   Ring buffer, framing binario/JSON, servidor WebSocket autenticado
 └── deploy/      Router híbrido, worker, targets proceso/contenedor/serverless, HybridExecutor
 ```
@@ -238,6 +239,49 @@ Guía de uso: [`docs/guides/capa2.md`](../guides/capa2.md). Depende de `core.exc
 Permisos nuevos: `metric:define` (ingeniero, analista, admin) y `feature:snapshot` (ingeniero,
 analista, científico, admin).
 
+## Ciencia de datos e inferencia (`datakern/ml`, Capa 3)
+
+Guía de uso: [`docs/guides/capa3.md`](../guides/capa3.md). Depende de `core.exceptions`,
+`contracts`, `analytics` y `state`; `roles` la usa, y `ml.serving` importa `roles.tokens` y
+`roles.rbac` de forma perezosa (solo el servidor HTTP).
+
+- **`inference.py`**: `InferenceContract` (contratos de entrada y salida de una versión de
+  modelo). Antes vivía en `roles.scientist`, que lo sigue re-exportando.
+- **`models.py`**: protocolo `predict(rows)` y sabor `state` (`to_state`/`from_state`). Las
+  clases se resuelven por `módulo:qualname` contra una lista blanca, que siempre incluye
+  `datakern.ml.models`, y deben ser clases públicas definidas en ese módulo. Modelos
+  incluidos: logística por descenso de gradiente, ridge por ecuaciones normales y un
+  clasificador de mayoría como línea base.
+- **`tracking.py`**: `Run`, el context manager que confirma `completed` o `failed` en la rama
+  donde empezó.
+  - Registra parámetros inmutables, historial de métricas por paso, entradas fijadas
+    (`dataset@snapshot` o *feature snapshot* + hash de partición), entorno, huella de código
+    y artefactos por SHA-256.
+  - El workspace le inyecta un `reader` que verifica permisos y un `committer` que hace el
+    commit con `branch=`.
+- **`evaluation.py`**: estadística en Python puro (PSI, KS asintótico, z de proporciones,
+  Welch con aproximación normal, *bootstrap* pareado, Page-Hinkley) y métricas. Los `Check`
+  producen `CheckResult`; `ValidationReport` lleva el `subject` (huella del paquete), su
+  propia huella y una verificación de consistencia al deserializar.
+- **`packaging.py`**: zip determinista (fecha fija, entradas ordenadas, permisos fijos) con
+  `datakern-package.json` (formato, nombre, versión, sabor, SHA-256 por archivo y huella).
+  `_read_verified` valida tamaños, conjunto exacto de archivos y hashes sin deserializar, y
+  convierte cualquier error de zip o zlib en `PackageIntegrityError`. La transformación de
+  entrada son expresiones de la Capa 2 serializadas.
+- **`registry.py`**: funciones puras que calculan los datasets de un registro, promoción o
+  rollback. La promoción reutiliza el *snapshot* del paquete de la rama origen (no copia
+  bytes) y lo verifica con `verify_package`, sin deserializar.
+- **`serving.py`**: `Predictor` (seguro entre hilos), `DriftMonitor`, `batch_predict`,
+  `serve_models`/`ModelClient` (HTTP/JSON, `ThreadingHTTPServer`, tokens con audiencia
+  `datakern-serving`) y `StreamScorer` (iterador y `asyncio`). Frames binarios
+  `>fId` (latencia, filas, primera salida numérica) con *kind* 2.
+
+`Repository.commit(..., branch=)` permite confirmar sobre otra rama sin hacer *checkout*. Lo
+usan los runs y la promoción de modelos, y exige `include_staged=False`.
+
+Permiso nuevo: `model:invoke` (todos los roles), necesario para cargar modelos, hacer scoring
+batch e invocar el servidor.
+
 ## CLI, CI/CD y empaquetado
 
 `datakern` (o `python -m datakern`) expone, con códigos de salida pensados para CI
@@ -277,8 +321,10 @@ construye dos veces y exige bytes idénticos. Emite `SHA256SUMS` y `build-manife
 
 | Capa 2 | — | ✅ evaluación perezosa con optimizador, métricas declarativas versionadas, *feature snapshots* reproducibles |
 
-Fuera del cronograma del documento (siguiente trabajo): las librerías de Capa 3 (tracking,
-drift, empaquetado y *serving*) y conectores de Capa 1 (parquet, bases de datos, streaming).
+| Capa 3 | — | ✅ tracking de entrenamiento y *sweeps*, validación (degradación, drift de datos y de concepto, latencia), paquetes de modelo verificables, registro staging → producción → rollback, *serving* batch, RPC y streaming |
+
+Fuera del cronograma del documento (siguiente trabajo): conectores de Capa 1 (parquet, bases de
+datos, streaming) y aceleración opcional con motores columnares o librerías de ML externas.
 
 ## Validación adversaria (Bloque 4)
 

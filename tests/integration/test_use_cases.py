@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "examples" / "use_c
 import analytics_layer2
 import certified_etl
 import ml_experiment
+import ml_lifecycle
 
 import datakern as dk
 
@@ -68,3 +69,22 @@ def test_analytics_layer2(tmp_path):
     assert r["verified_after_new_data"]
     assert r["new_entities"] > 0 and r["moved_entities"] == 0
     assert r["train_shape"] == (r["train_rows"], 3)
+
+
+def test_ml_lifecycle(tmp_path):
+    r = ml_lifecycle.main(str(tmp_path), verbose=False)
+    assert r["trials"] == 8 and set(r["best_params"]) == {"lr", "epochs", "l2"}
+    (features_input,) = r["best_inputs"]
+    assert features_input["features"] == "churn_features" and features_input["partition"] == "train"
+    assert r["v1_report"] and r["scientist_promotion_denied"]
+    assert r["regression_blocked"] and "no_degradation_roc_auc" in r["regression_failures"]
+    assert r["production_after_rollback"] == "1.0.0"
+    assert r["stages"] == {"1.0.0": "production", "3.0.0": "archived"}
+    assert r["served_fingerprint_matches_v1"]
+    assert r["batch_lineage"]["model"] == "churn@1.0.0" and r["batch_lineage"]["rows"] == 300
+    assert r["rpc_rejects_bad_input"] and len(r["rpc"]) == 2
+    assert r["streamed"] == 600
+    assert [a["feature"] for a in r["drift_alerts"]] == ["tickets"]
+    assert r["serving_stats"]["rows"] == 602
+    repo = dk.Repository.open(tmp_path)
+    assert "runs.churn" in repo.datasets("exp/churn") and "runs.churn" not in repo.datasets("main")

@@ -9,8 +9,9 @@ datos complejos bajo un único punto de entrada: `import datakern`.
 
 > Estado: **0.1.0 (alpha)**. El núcleo está completo: contratos, estado tipo Git, orquestación
 > con checkpoints, cómputo híbrido, telemetría en vivo y gobierno, validado con suites
-> adversarias y benchmarks. La Capa 2 (consultas perezosas, métricas versionadas y *feature
-> snapshots*) está implementada; la Capa 3 (tracking, drift y serving) sigue pendiente.
+> adversarias y benchmarks. Las librerías de Capa 2 (consultas perezosas, métricas versionadas y
+> *feature snapshots*) y Capa 3 (tracking de entrenamiento, validación con drift, paquetes de
+> modelo, registro y serving batch/RPC/streaming) están implementadas en Python puro.
 
 ## Instalación
 
@@ -64,7 +65,7 @@ dk.checkout("main")
 | Telemetría WebSocket autenticada | `datakern.telemetry` | ✅ Bloque 3 |
 | Infraestructura híbrida (proceso · Docker · serverless) | `datakern.deploy` | ✅ Bloque 3 |
 | Capa 2 · Consultas perezosas, métricas versionadas, *feature snapshots* | `datakern.analytics` | ✅ Capa 2 |
-| Capa 3 · Tracking, drift, empaquetado y *serving* | — | ⏳ pendiente |
+| Capa 3 · Tracking, validación, paquetes, registro y *serving* | `datakern.ml` | ✅ Capa 3 |
 
 Más detalle en [`docs/architecture/system_design.md`](docs/architecture/system_design.md) y
 [`docs/architecture/data_contracts_spec.md`](docs/architecture/data_contracts_spec.md).
@@ -94,6 +95,26 @@ dk.DataAnalystWorkspace(dk.repo(), principal).snapshot_features(
 ```
 
 Guía completa: [docs/guides/capa2.md](docs/guides/capa2.md).
+
+## Ciencia de datos e inferencia (Capa 3)
+
+```python
+from datakern import ml
+
+scientist.experiment("churn")
+result = scientist.sweep("churn", train, ml.grid({"lr": [0.05, 0.3], "epochs": [40, 160]}),
+                         objective="val_auc")            # un run con tracking por configuración
+pkg = ml.ModelPackage.build("churn", "1.0.0", model, contract, run=result.best,
+                            transform={"tenure_years": col("tenure") / 12}, passthrough=["customer_id"])
+report = scientist.validate_model(pkg, ml.ValidationSuite("churned", [
+    ml.MetricFloor("roc_auc", min=0.7), ml.NoDegradation("roc_auc", tolerance=0.01),
+    ml.DataDrift(["tenure", "tickets"]), ml.LatencyBudget(p95_ms=25)]), holdout)
+scientist.register_model(pkg, report)                     # staging, solo con reporte aprobado
+admin.promote_model("churn", "1.0.0", source="exp/churn")  # producción en main; rollback_model()
+ml.serve_models(ml.Predictor(analyst.load_model("churn")), secret=secret)  # RPC con tokens
+```
+
+Guía completa: [docs/guides/capa3.md](docs/guides/capa3.md).
 
 ## Pipelines con reanudación
 
@@ -158,6 +179,7 @@ admin.audit_log(anchor=anchor)          # ...y detecta truncados o reescrituras 
 | [`certified_etl.py`](examples/use_cases/certified_etl.py) | deriva de esquema rechazada, evolución del contrato, alertas estadísticas y rollback |
 | [`ml_experiment.py`](examples/use_cases/ml_experiment.py) | experimentos en ramas aisladas, `log_experiment`, contrato de inferencia y promoción gobernada |
 | [`live_inference.py`](examples/use_cases/live_inference.py) | telemetría binaria por predicción y alerta de deriva en vivo por WebSocket |
+| [`ml_lifecycle.py`](examples/use_cases/ml_lifecycle.py) | *sweep* con tracking, validación contra el campeón, regresión bloqueada, promoción, rollback y serving batch/RPC/streaming con alerta de drift |
 | [`analytics_layer2.py`](examples/use_cases/analytics_layer2.py) | consulta perezosa optimizada, métricas versionadas con conflicto rechazado y *feature snapshot* estable ante datos nuevos |
 
 Explicación paso a paso en la [guía de casos de uso](docs/guides/use_cases.md).
@@ -184,6 +206,7 @@ datakern certify configs/contracts.default.json data.csv -o data.manifest.json
 datakern verify data.manifest.json data.csv
 datakern lint-contracts configs --strict
 datakern lint-metrics configs
+datakern inspect-model churn-1.0.0.dkpkg
 ```
 
 ## Desarrollo

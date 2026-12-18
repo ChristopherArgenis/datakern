@@ -30,6 +30,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from datakern import ml
 from datakern.__version__ import __version__
 from datakern.analytics import LazyFrame, Matrix, coalesce, col, count_rows, lit, when
 from datakern.analytics.features import FeatureSet, hash_split, range_split
@@ -60,9 +61,14 @@ from datakern.core.exceptions import (
     FeatureSnapshotError,
     ManifestIntegrityError,
     MetricDefinitionError,
+    ModelError,
+    ModelValidationError,
+    PackageIntegrityError,
     PermissionDeniedError,
+    ServingError,
     StateError,
 )
+from datakern.ml import InferenceContract, ModelPackage, ModelRegistry, Predictor, ValidationSuite
 from datakern.roles import (
     DataAnalystWorkspace,
     DataEngineerWorkspace,
@@ -163,6 +169,16 @@ __all__ = [
     "ExpressionError",
     "FeatureSnapshotError",
     "MetricDefinitionError",
+    "InferenceContract",
+    "ModelError",
+    "ModelPackage",
+    "ModelRegistry",
+    "ModelValidationError",
+    "PackageIntegrityError",
+    "Predictor",
+    "ServingError",
+    "ValidationSuite",
+    "ml",
     "DAG",
     "Commit",
     "Contract",

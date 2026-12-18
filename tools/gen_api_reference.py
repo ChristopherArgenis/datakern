@@ -26,6 +26,7 @@ PACKAGES = {
     "datakern.analytics": "Capa 2: expresiones, consultas perezosas y matrices",
     "datakern.analytics.metrics": "Capa 2: métricas declarativas versionadas",
     "datakern.analytics.features": "Capa 2: feature snapshots reproducibles",
+    "datakern.ml": "Capa 3: tracking, validación, paquetes, registro y serving de modelos",
     "datakern.roles": "Gobernanza: roles, permisos, tokens y workspaces",
     "datakern.deploy": "Cómputo híbrido: proceso, contenedor, serverless",
     "datakern.telemetry": "Telemetría en tiempo real",

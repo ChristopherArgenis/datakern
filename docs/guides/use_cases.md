@@ -1,6 +1,6 @@
 # Casos de uso
 
-Cuatro escenarios completos y ejecutables en `examples/use_cases/`. Cada uno es un script
+Cinco escenarios completos y ejecutables en `examples/use_cases/`. Cada uno es un script
 autocontenido (sin datos externos) con una función `main()` que devuelve un resumen; la CI los
 ejecuta como pruebas de integración (`tests/integration/test_use_cases.py`).
 
@@ -9,6 +9,7 @@ PYTHONPATH=src python examples/use_cases/certified_etl.py
 PYTHONPATH=src python examples/use_cases/ml_experiment.py
 PYTHONPATH=src python examples/use_cases/live_inference.py
 PYTHONPATH=src python examples/use_cases/analytics_layer2.py
+PYTHONPATH=src python examples/use_cases/ml_lifecycle.py
 ```
 
 ## 1. ETL certificado (`certified_etl.py`)
@@ -72,7 +73,8 @@ emit p99: 9.5 us (hot path never touches the socket)
 ```
 
 El monitor de deriva del ejemplo es deliberadamente simple (prueba z sobre la media de una
-ventana). Un módulo de deriva completo pertenece a la Capa 3, aún pendiente.
+ventana). La Capa 3 ofrece el monitor completo: `ml.DriftMonitor` (PSI por ventana y
+Page-Hinkley sobre los errores); ver el escenario 5.
 
 ## 4. Analítica gobernada (`analytics_layer2.py`)
 
@@ -96,3 +98,27 @@ train matrix (129, 3)
 ```
 
 Detalle de las tres piezas en la [guía de Capa 2](capa2.md).
+
+## 5. Ciclo de vida de un modelo (`ml_lifecycle.py`)
+
+**Problema**: los experimentos no son reproducibles, un modelo peor llega a producción sin que
+nadie lo note y cada modo de serving reimplementa la validación de entradas.
+
+| Paso | Rol | API |
+| :--- | :--- | :--- |
+| `customers` certificado en `main` | ingeniería | `ingest` |
+| *Feature snapshot* en `exp/churn` y *sweep* de 8 configuraciones, cada una un run con parámetros, historial, entradas, entorno y código | ciencia | `snapshot_features`, `sweep` |
+| Paquete con contrato, transformación en expresiones y dependencias; validación (mínimo, no degradación, drift de datos y de concepto, latencia) y registro en staging | ciencia | `ModelPackage.build`, `validate_model`, `register_model` |
+| El científico intenta promover: **denegado**; el admin promueve `1.0.0` | admin | `promote_model` |
+| `2.0.0` (línea base de mayoría) **bloqueado** por la validación contra el campeón | ciencia | `ValidationSuite` |
+| `3.0.0` promovido y luego revertido por un incidente | admin | `rollback_model` |
+| Scoring batch con linaje, RPC con tokens (y 422 ante una petición inválida), streaming con alerta de drift en `tickets` | análisis | `score_batch`, `serve_models`, `StreamScorer` |
+
+```text
+sweep: 8 tracked runs, best run-… {'epochs': 40, 'l2': 0.01, 'lr': 0.3} auc=0.873
+churn@2.0.0 blocked by the gate: ['no_degradation_roc_auc', 'roc_auc_bound']
+after rollback: {'1.0.0': 'production', '3.0.0': 'archived'}
+stream: 600 predictions, alerts: ['tickets']
+```
+
+Detalle en la [guía de Capa 3](capa3.md).

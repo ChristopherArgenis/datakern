@@ -656,6 +656,7 @@ class Repository:
         metadata: Mapping[str, Any] | None = None,
         allow_empty: bool = False,
         expected_branch: str | None = None,
+        branch: str | None = None,
     ) -> Commit:
         """Record the staged changes (plus ``data``) as a new commit on HEAD.
 
@@ -670,9 +671,14 @@ class Repository:
         ``include_staged=False`` the staging area is neither committed nor
         cleared. Materialization happens outside the lock; tree construction
         and the branch update are one atomic step.
+
+        ``branch`` commits on top of that branch's tip without checking it out
+        (HEAD and the staging area are untouched; requires ``include_staged=False``).
         """
         if not isinstance(message, str) or not message.strip():
             raise ValueError("commit message must be a non-empty string")
+        if branch is not None and include_staged:
+            raise ValueError("committing to another branch requires include_staged=False")
         contracts = contracts or {}
         unknown = set(contracts) - set(data or {})
         if unknown:
@@ -687,13 +693,20 @@ class Repository:
                 raise ObjectNotFoundError(snap.id)
             fresh[name] = snap.id
 
+        target = branch
         with self._lock():
-            branch = self.current_branch()
-            if expected_branch is not None and branch != expected_branch:
-                raise ConcurrentUpdateError(
-                    f"expected to commit on {expected_branch!r} but HEAD is on {branch!r}"
-                )
-            parent = self.head_commit_id()
+            if target is not None:
+                branch = target
+                parent = self._branch_tip(target)
+                if parent is None:
+                    raise RefNotFoundError(f"branch {target!r} does not exist")
+            else:
+                branch = self.current_branch()
+                if expected_branch is not None and branch != expected_branch:
+                    raise ConcurrentUpdateError(
+                        f"expected to commit on {expected_branch!r} but HEAD is on {branch!r}"
+                    )
+                parent = self.head_commit_id()
             tree = dict(self.get_commit(parent).tree) if parent else {}
             staged = self._read_index() if include_staged else {}
             changes: dict[str, str | None] = {**staged, **fresh}

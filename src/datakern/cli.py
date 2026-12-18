@@ -131,6 +131,43 @@ def cmd_lint_contracts(args: argparse.Namespace) -> int:
     return FAILED if errors else OK
 
 
+def cmd_inspect_model(args: argparse.Namespace) -> int:
+    """Verify a model package's integrity (without loading its model) and describe it."""
+    import zipfile
+
+    from datakern.core.exceptions import PackageIntegrityError
+    from datakern.ml.packaging import verify_package
+
+    path = Path(args.package)
+    try:
+        manifest = verify_package(path.read_bytes())
+    except (OSError, PackageIntegrityError) as exc:
+        print(f"{path}: INVALID ({exc})")
+        return 1
+    with zipfile.ZipFile(path) as zf:
+        contract = json.loads(zf.read("contract.json"))
+        environment = json.loads(zf.read("environment.json"))
+        lineage = json.loads(zf.read("lineage.json"))
+    summary = {
+        "package": f"{manifest['name']}@{manifest['version']}",
+        "fingerprint": manifest["fingerprint"],
+        "flavor": manifest["flavor"],
+        "input": [f["name"] for f in contract["input"]["schema"]["fields"]],
+        "output": [f["name"] for f in contract["output"]["schema"]["fields"]],
+        "python": environment.get("python"),
+        "packages": environment.get("packages", {}),
+        "run_id": lineage.get("run_id"),
+        "inputs": lineage.get("inputs", []),
+    }
+    if args.json:
+        print(json.dumps(summary, indent=2, sort_keys=True))
+    else:
+        print(f"{path}: OK {summary['package']} ({summary['flavor']}) {summary['fingerprint'][:16]}")
+        for key in ("input", "output", "python", "packages", "run_id", "inputs"):
+            print(f"  {key}: {summary[key]}")
+    return 0
+
+
 def cmd_lint_metrics(args: argparse.Namespace) -> int:
     """Every metric document parses, ratios resolve, and no name@version has two definitions."""
     from datakern.analytics.metrics import MetricRegistry, metric_from_dict
@@ -275,6 +312,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("lint-metrics", help="lint metric definition files and directories")
     p.add_argument("paths", nargs="+")
     p.set_defaults(func=cmd_lint_metrics)
+
+    p = sub.add_parser("inspect-model", help="verify a model package and describe it (never loads the model)")
+    p.add_argument("package")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_inspect_model)
 
     for name, func, helptext in (
         ("fsck", cmd_fsck, "verify repository integrity and manifests"),

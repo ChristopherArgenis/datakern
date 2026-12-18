@@ -58,6 +58,10 @@ A literal value.
 
 ### `datakern.log(rev: 'str' = 'HEAD', *, limit: 'int | None' = None) -> 'list[Commit]'`
 
+### `datakern.ml` (constante)
+
+`<module 'datakern.ml' from '<repo>/src/datakern/ml/__init__.py'>`
+
 ### `datakern.open_repo(path: 'str | Path' = '.', **kwargs: 'Any') -> 'Repository'`
 
 Open an existing repository (searching upwards) and make it active.
@@ -270,7 +274,7 @@ A datakern state repository rooted at ``root``.
 - `stage(self, name: 'str', data: 'Any', *, contract: 'Contract | None' = None, **kwargs: 'Any') -> 'Snapshot'`: Materialize ``data`` as dataset ``name`` and add it to the staging area.
 - `stage_removal(self, name: 'str') -> 'None'`
 - `unstage(self, name: 'str | None' = None) -> 'None'`: Drop ``name`` (or everything) from the staging area.
-- `commit(self, message: 'str', *, data: 'Mapping[str, Any] | None' = None, contracts: 'Mapping[str, Contract] | None' = None, snapshots: 'Mapping[str, Snapshot] | None' = None, include_staged: 'bool' = True, author: 'str | None' = None, metadata: 'Mapping[str, Any] | None' = None, allow_empty: 'bool' = False, expected_branch: 'str | None' = None) -> 'Commit'`: Record the staged changes (plus ``data``) as a new commit on HEAD.
+- `commit(self, message: 'str', *, data: 'Mapping[str, Any] | None' = None, contracts: 'Mapping[str, Contract] | None' = None, snapshots: 'Mapping[str, Snapshot] | None' = None, include_staged: 'bool' = True, author: 'str | None' = None, metadata: 'Mapping[str, Any] | None' = None, allow_empty: 'bool' = False, expected_branch: 'str | None' = None, branch: 'str | None' = None) -> 'Commit'`: Record the staged changes (plus ``data``) as a new commit on HEAD.
 - `branch(self, name: 'str', start: 'str' = 'HEAD', *, checkout: 'bool' = False) -> 'str'`: Create branch ``name`` at ``start``; returns the commit id it points to.
 - `checkout(self, rev: 'str', *, force: 'bool' = False) -> 'None'`: Point HEAD at a branch (attached) or a commit (detached).
 - `delete_branch(self, name: 'str') -> 'None'`
@@ -457,6 +461,14 @@ In-process store, useful for tests and notebooks.
 
 A metric definition is malformed or conflicts with a registered one.
 
+### `datakern.core.ModelError` (excepción)
+
+Base class for training, packaging, registry and serving errors (Layer 3).
+
+### `datakern.core.ModelValidationError` (excepción)
+
+A model failed its pre-registration validation gate.
+
 ### `datakern.core.Node` (clase)
 
 Node(name: 'str', fn: 'Callable[..., Any]', depends_on: 'tuple[str, ...]' = (), resources: 'Mapping[str, Any]' = <factory>, description: 'str | None' = None, version: 'str | None' = None, checkpoint: 'bool' = True, volatile: 'bool' = False, codec: 'str' = 'json')
@@ -487,6 +499,10 @@ A stored object's content does not match its content address.
 ### `datakern.core.ObjectNotFoundError` (excepción)
 
 An object id is unknown to the object store.
+
+### `datakern.core.PackageIntegrityError` (excepción)
+
+A model package is malformed or does not match its recorded hashes.
 
 ### `datakern.core.PermissionDeniedError` (excepción)
 
@@ -532,6 +548,10 @@ RunResult(execution_id: 'str', dag_name: 'str', outputs: 'dict[str, Any]' = <fac
 ### `datakern.core.SerializationError` (excepción)
 
 A value cannot be canonically serialized (and therefore hashed).
+
+### `datakern.core.ServingError` (excepción)
+
+A prediction request could not be served.
 
 ### `datakern.core.StateError` (excepción)
 
@@ -800,6 +820,295 @@ Read a committed feature snapshot (partitions + metadata) at ``rev``.
 
 Rebuild a committed snapshot from its recorded inputs; raise unless it is identical.
 
+## `datakern.ml` — Capa 3: tracking, validación, paquetes, registro y serving de modelos
+
+Layer 3: data science and inference.
+
+### `datakern.ml.ARCHIVED` (constante)
+
+`'archived'`
+
+### `datakern.ml.ConceptDrift` (clase)
+
+Does the model err more on fresh labeled data than on its holdout?
+
+- `run(self, ctx: 'EvalContext') -> 'CheckResult'`
+
+### `datakern.ml.DataDrift` (clase)
+
+Feature distributions of ``current`` against ``reference`` (training) data.
+
+- `run(self, ctx: 'EvalContext') -> 'CheckResult'`
+
+### `datakern.ml.DriftMonitor` (clase)
+
+Online data drift (PSI over a sliding window) and concept drift (Page-Hinkley on errors).
+
+- `observe(self, rows: 'Iterable[Mapping[str, Any]]') -> 'list[dict[str, Any]]'`
+- `observe_outcome(self, error: 'float') -> 'dict[str, Any] | None'`
+
+### `datakern.ml.InferenceContract` (clase)
+
+Binds a model version to the contracts of its inputs and outputs.
+
+- `fingerprint` *(propiedad)*
+- `validate_input(self, data: 'Any') -> 'Records'`
+- `validate_output(self, data: 'Any') -> 'Records'`
+- `to_dict(self) -> 'dict[str, Any]'`
+- `from_dict(cls, data: 'Mapping[str, Any]') -> 'InferenceContract'`
+
+### `datakern.ml.IntUniform` (clase)
+
+IntUniform(low: 'int', high: 'int')
+
+- `sample(self, rng: 'random.Random') -> 'int'`
+
+### `datakern.ml.LatencyBudget` (clase)
+
+Latency percentiles of ``predict`` on batches of ``batch_size`` rows.
+
+- `run(self, ctx: 'EvalContext') -> 'CheckResult'`
+
+### `datakern.ml.LinearRegression` (clase)
+
+Ridge regression solved exactly (normal equations, Gaussian elimination).
+
+- `fit(self, rows: 'Rows', target: 'str') -> 'LinearRegression'`
+- `predict(self, rows: 'Rows') -> 'list[dict[str, Any]]'`
+- `to_state(self) -> 'dict[str, Any]'`
+- `from_state(cls, state: 'Mapping[str, Any]') -> 'LinearRegression'`
+
+### `datakern.ml.LogUniform` (clase)
+
+LogUniform(low: 'float', high: 'float')
+
+- `sample(self, rng: 'random.Random') -> 'float'`
+
+### `datakern.ml.LogisticRegression` (clase)
+
+Binary logistic regression trained with full-batch gradient descent.
+
+- `fit(self, rows: 'Rows', target: 'str') -> 'LogisticRegression'`
+- `predict_proba(self, rows: 'Rows') -> 'list[float]'`
+- `predict(self, rows: 'Rows') -> 'list[dict[str, Any]]'`
+- `to_state(self) -> 'dict[str, Any]'`
+- `from_state(cls, state: 'Mapping[str, Any]') -> 'LogisticRegression'`
+
+### `datakern.ml.METRICS` (constante)
+
+| Clave | Valor |
+| :--- | :--- |
+| `accuracy` | `classification, higher is better` |
+| `brier` | `classification, lower is better` |
+| `f1` | `classification, higher is better` |
+| `log_loss` | `classification, lower is better` |
+| `mae` | `regression, lower is better` |
+| `mse` | `regression, lower is better` |
+| `precision` | `classification, higher is better` |
+| `r2` | `regression, higher is better` |
+| `recall` | `classification, higher is better` |
+| `rmse` | `regression, lower is better` |
+| `roc_auc` | `classification, higher is better` |
+
+### `datakern.ml.MajorityClassifier` (clase)
+
+Baseline: always predicts the training prior (score) and majority class (label).
+
+- `fit(self, rows: 'Rows', target: 'str') -> 'MajorityClassifier'`
+- `predict(self, rows: 'Rows') -> 'list[dict[str, Any]]'`
+- `to_state(self) -> 'dict[str, Any]'`
+- `from_state(cls, state: 'Mapping[str, Any]') -> 'MajorityClassifier'`
+
+### `datakern.ml.MetricFloor` (clase)
+
+Absolute performance bound on the evaluation data.
+
+- `run(self, ctx: 'EvalContext') -> 'CheckResult'`
+
+### `datakern.ml.Model` (clase)
+
+Base class for protocol classes.
+
+- `predict(self, rows: 'Rows') -> 'list[dict[str, Any]]'`
+
+### `datakern.ml.ModelClient` (clase)
+
+Minimal client for :func:`serve_models`.
+
+- `health(self) -> 'dict[str, Any]'`
+- `models(self) -> 'list[dict[str, Any]]'`
+- `describe(self, name: 'str') -> 'dict[str, Any]'`
+- `predict(self, name: 'str', instances: 'Sequence[Mapping[str, Any]]') -> 'list[dict[str, Any]]'`
+
+### `datakern.ml.ModelPackage` (clase)
+
+ModelPackage(name: 'str', version: 'str', model: 'Model', contract: 'InferenceContract', transform: 'tuple[tuple[str, Expr], ...]' = (), passthrough: 'tuple[str, ...]' = (), environment: 'dict[str, Any]' = <factory>, lineage: 'dict[str, Any]' = <factory>, metadata: 'dict[str, Any]' = <factory>, flavor: 'str' = 'state')
+
+- `build(cls, name: 'str', version: 'str', model: 'Model', contract: 'InferenceContract', *, transform: 'Mapping[str, Expr] | Sequence[tuple[str, Expr]] | None' = None, passthrough: 'Iterable[str]' = (), packages: 'Iterable[str]' = (), run: 'RunRecord | Any' = None, metadata: 'Mapping[str, Any] | None' = None, flavor: 'str | None' = None) -> 'ModelPackage'`: Package ``model``; ``packages`` are the dependencies to pin, ``run`` its training run.
+- `fingerprint` *(propiedad)*
+- `ref` *(propiedad)*
+- `describe(self) -> 'dict[str, Any]'`
+- `to_bytes(self) -> 'bytes'`
+- `save(self, path: 'str | Path') -> 'Path'`
+- `load(cls, path: 'str | Path', **kwargs: 'Any') -> 'ModelPackage'`
+- `from_bytes(cls, data: 'bytes', *, allow_pickle: 'bool' = False, allowed_modules: 'Iterable[str]' = ()) -> 'ModelPackage'`: Load and verify a package.
+- `check_environment(self, *, strict: 'bool' = False) -> 'list[str]'`: Differences between the recorded environment and this interpreter.
+- `features(self, rows: 'Sequence[Mapping[str, Any]]') -> 'list[dict[str, Any]]'`: Apply the input transformation (identity when there is none).
+- `predict(self, rows: 'Any') -> 'list[dict[str, Any]]'`: Input contract → transformation → model → output contract.
+
+### `datakern.ml.ModelRegistry` (clase)
+
+Read-only view of the registry at ``rev``.
+
+- `entries(self, name: 'str | None' = None) -> 'list[dict[str, Any]]'`
+- `names(self) -> 'list[str]'`
+- `versions(self, name: 'str') -> 'list[str]'`
+- `entry(self, name: 'str', version: 'str') -> 'dict[str, Any]'`
+- `production(self, name: 'str') -> 'dict[str, Any] | None'`
+- `resolve(self, name: 'str', version: 'str | None' = None, stage: 'str | None' = None) -> 'dict[str, Any]'`: Pick an entry by version, or by stage (default: production, else latest staging).
+- `load(self, name: 'str', version: 'str | None' = None, *, stage: 'str | None' = None, allow_pickle: 'bool' = False, allowed_modules: 'Iterable[str]' = ()) -> 'ModelPackage'`
+- `report(self, name: 'str', version: 'str') -> 'ValidationReport'`
+
+### `datakern.ml.NoDegradation` (clase)
+
+The candidate is not statistically worse than the champion by more than ``tolerance``.
+
+- `run(self, ctx: 'EvalContext') -> 'CheckResult'`
+
+### `datakern.ml.PRODUCTION` (constante)
+
+`'production'`
+
+### `datakern.ml.PageHinkley` (clase)
+
+Online change detector for an increase in the mean of a stream (e.g. errors).
+
+- `reset(self) -> 'None'`
+- `update(self, x: 'float') -> 'bool'`
+
+### `datakern.ml.Predictor` (clase)
+
+Thread-safe serving wrapper around a model package.
+
+- `name` *(propiedad)*
+- `predict(self, rows: 'Any') -> 'list[dict[str, Any]]'`
+- `report_outcome(self, error: 'float') -> 'dict[str, Any] | None'`: Feed a realized error (once the label is known) to the concept-drift detector.
+- `stats(self) -> 'dict[str, Any]'`
+- `describe(self) -> 'dict[str, Any]'`
+
+### `datakern.ml.Run` (clase)
+
+A training run; use it as a context manager.
+
+- `run_id` *(propiedad)*
+- `params` *(propiedad)*
+- `metrics` *(propiedad)*
+- `rng(self) -> 'random.Random'`: A random generator seeded with the run's seed (0 when none was given).
+- `log_param(self, name: 'str', value: 'Any') -> 'None'`
+- `log_params(self, params: 'Mapping[str, Any]') -> 'None'`
+- `log_metric(self, name: 'str', value: 'float', *, step: 'int | None' = None) -> 'None'`
+- `log_metrics(self, metrics: 'Mapping[str, float]', *, step: 'int | None' = None) -> 'None'`
+- `set_tag(self, name: 'str', value: 'Any') -> 'None'`
+- `log_code(self, fn: 'Callable[..., Any]') -> 'None'`
+- `use_dataset(self, name: 'str', rev: 'str' = 'HEAD') -> 'list[dict[str, Any]]'`: Read a dataset and record its exact snapshot as an input of this run.
+- `use_features(self, snapshot: 'Any', partition: 'str | None' = None) -> 'list[dict[str, Any]]'`: Use a frozen feature snapshot (or one partition) and record it as an input.
+- `log_artifact(self, name: 'str', data: 'bytes | Any') -> 'str'`: Store a small artifact (bytes, or JSON data) and return its SHA-256.
+- `finish(self, status: 'str' = 'completed', error: 'str | None' = None) -> 'Any'`
+
+### `datakern.ml.RunRecord` (clase)
+
+RunRecord(run_id: 'str', experiment: 'str', status: 'str' = 'running', params: 'dict[str, Any]' = <factory>, metrics: 'dict[str, float]' = <factory>, history: 'dict[str, list[list[float]]]' = <factory>, inputs: 'list[dict[str, Any]]' = <factory>, environment: 'dict[str, Any]' = <factory>, code: 'dict[str, str] | None' = None, tags: 'dict[str, Any]' = <factory>, artifacts: 'dict[str, str]' = <factory>, seed: 'int | None' = None, started_at: 'float' = 0.0, ended_at: 'float | None' = None, error: 'str | None' = None, author: 'str | None' = None)
+
+- `params_fingerprint` *(propiedad)*
+- `duration_s` *(propiedad)*
+- `to_row(self) -> 'dict[str, Any]'`
+- `from_row(cls, row: 'Mapping[str, Any]') -> 'RunRecord'`
+- `lineage(self) -> 'dict[str, Any]'`: What a model package records about the run that produced it.
+
+### `datakern.ml.STAGING` (constante)
+
+`'staging'`
+
+### `datakern.ml.StreamScorer` (clase)
+
+Score events one by one (or in micro-batches) as they arrive.
+
+- `process(self, events: 'Iterable[Mapping[str, Any]]') -> 'Iterator[dict[str, Any]]'`
+- `aprocess(self, events: 'AsyncIterator[Mapping[str, Any]]') -> 'AsyncIterator[dict[str, Any]]'`
+- `run(self, inbox: 'asyncio.Queue[Any]', outbox: 'asyncio.Queue[Any] | None' = None) -> 'int'`: Consume ``inbox`` until a ``None`` sentinel; put predictions on ``outbox``. Returns the count.
+
+### `datakern.ml.SweepResult` (clase)
+
+SweepResult(experiment: 'str', objective: 'str', mode: 'str', runs: 'list[RunRecord]')
+
+- `completed` *(propiedad)*
+- `best` *(propiedad)*
+- `table(self) -> 'list[dict[str, Any]]'`
+
+### `datakern.ml.Uniform` (clase)
+
+Uniform(low: 'float', high: 'float')
+
+- `sample(self, rng: 'random.Random') -> 'float'`
+
+### `datakern.ml.ValidationReport` (clase)
+
+ValidationReport(subject: 'str | None', results: 'list[CheckResult]', created_at: 'float' = 0.0)
+
+- `passed` *(propiedad)*
+- `failures` *(propiedad)*
+- `fingerprint` *(propiedad)*
+- `to_dict(self) -> 'dict[str, Any]'`
+- `from_dict(cls, data: 'Mapping[str, Any]') -> 'ValidationReport'`
+- `summary(self) -> 'str'`
+- `raise_for_failures(self) -> 'ValidationReport'`
+
+### `datakern.ml.ValidationSuite` (clase)
+
+ValidationSuite(label: 'str', checks: 'Sequence[Check]', score: 'str' = 'score')
+
+- `run(self, candidate: 'Predicts', data: 'Rows', *, champion: 'Predicts | None' = None, reference: 'Rows | None' = None, current: 'Rows | None' = None) -> 'ValidationReport'`: Run every check. ``data`` is the labeled holdout; ``reference`` the training inputs and ``current`` recent (optionally labeled) inputs.
+
+### `datakern.ml.batch_predict(predictor: 'Predictor | ModelPackage', rows: 'Iterable[Mapping[str, Any]] | Any', *, chunk_size: 'int' = 1000) -> 'Iterator[dict[str, Any]]'`
+
+Score ``rows`` (any iterable, or a ``LazyFrame``) in chunks; yields output rows in order.
+
+### `datakern.ml.best_run(runs: 'Iterable[RunRecord]', objective: 'str', mode: 'str' = 'max') -> 'RunRecord'`
+
+### `datakern.ml.capture_environment(packages: 'Iterable[str]' = ()) -> 'dict[str, Any]'`
+
+Interpreter, platform and the installed versions of ``packages`` (None when absent).
+
+### `datakern.ml.grid(space: 'Mapping[str, Sequence[Any]]') -> 'list[dict[str, Any]]'`
+
+Every combination, in a deterministic order (keys sorted, values as given).
+
+### `datakern.ml.ks_2samp(a: 'Sequence[float]', b: 'Sequence[float]') -> 'tuple[float, float]'`
+
+Two-sample Kolmogorov-Smirnov statistic and asymptotic two-sided p-value.
+
+### `datakern.ml.psi(reference: 'Sequence[Any]', current: 'Sequence[Any]', *, bins: 'int' = 10, eps: 'float' = 0.0001) -> 'float'`
+
+Population stability index of ``current`` against ``reference``.
+
+### `datakern.ml.random_search(space: 'Mapping[str, Any]', n: 'int', *, seed: 'int' = 0) -> 'list[dict[str, Any]]'`
+
+``n`` deterministic samples; a list is a choice, otherwise a distribution.
+
+### `datakern.ml.score(metric: 'str', y: 'Sequence[Any]', s: 'Sequence[Any]') -> 'float'`
+
+### `datakern.ml.serve_models(predictors: 'Predictor | Iterable[Predictor]', host: 'str' = '127.0.0.1', port: 'int' = 0, *, secret: 'bytes', policy: 'Any' = None) -> 'ThreadingHTTPServer'`
+
+Start a token-authenticated model server in a background thread.
+
+### `datakern.ml.train_test_split(rows: 'Sequence[Mapping[str, Any]]', test_fraction: 'float' = 0.25, *, seed: 'int' = 0) -> 'tuple[list[dict[str, Any]], list[dict[str, Any]]]'`
+
+Deterministic shuffled split (use feature snapshots for entity-stable splits).
+
+### `datakern.ml.verify_package(data: 'bytes') -> 'dict[str, Any]'`
+
+Verify a package's integrity without loading its model; returns its manifest.
+
 ## `datakern.roles` — Gobernanza: roles, permisos, tokens y workspaces
 
 Governance (RBAC) and role-specific workspaces.
@@ -808,10 +1117,10 @@ Governance (RBAC) and role-specific workspaces.
 
 | Clave | Valor |
 | :--- | :--- |
-| `data_analyst` | `compute:interactive`, `data:read`, `deploy:reporting`, `feature:snapshot`, `metric:define`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read`, `view:derive` |
-| `data_engineer` | `compute:distributed`, `compute:interactive`, `compute:serverless`, `contract:create`, `contract:mutate`, `data:read`, `data:write`, `ddl:manage`, `deploy:ingestion`, `feature:snapshot`, `metric:define`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read` |
-| `data_scientist` | `compute:interactive`, `compute:serverless`, `contract:register_inference`, `data:read`, `feature:snapshot`, `model:register_staging`, `model:train`, `model:tune`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read` |
-| `platform_admin` | `audit:read`, `compute:distributed`, `compute:interactive`, `compute:serverless`, `contract:create`, `contract:mutate`, `contract:register_inference`, `data:read`, `data:write`, `ddl:manage`, `deploy:ingestion`, `deploy:production`, `deploy:reporting`, `deploy:rollback`, `feature:snapshot`, `metric:define`, `model:register_staging`, `model:train`, `model:tune`, `policy:manage`, `quota:manage`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read`, `view:derive` |
+| `data_analyst` | `compute:interactive`, `data:read`, `deploy:reporting`, `feature:snapshot`, `metric:define`, `model:invoke`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read`, `view:derive` |
+| `data_engineer` | `compute:distributed`, `compute:interactive`, `compute:serverless`, `contract:create`, `contract:mutate`, `data:read`, `data:write`, `ddl:manage`, `deploy:ingestion`, `feature:snapshot`, `metric:define`, `model:invoke`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read` |
+| `data_scientist` | `compute:interactive`, `compute:serverless`, `contract:register_inference`, `data:read`, `feature:snapshot`, `model:invoke`, `model:register_staging`, `model:train`, `model:tune`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read` |
+| `platform_admin` | `audit:read`, `compute:distributed`, `compute:interactive`, `compute:serverless`, `contract:create`, `contract:mutate`, `contract:register_inference`, `data:read`, `data:write`, `ddl:manage`, `deploy:ingestion`, `deploy:production`, `deploy:reporting`, `deploy:rollback`, `feature:snapshot`, `metric:define`, `model:invoke`, `model:register_staging`, `model:train`, `model:tune`, `policy:manage`, `quota:manage`, `schema:read`, `state:branch`, `state:commit`, `telemetry:read`, `view:derive` |
 
 ### `datakern.roles.DataAnalystWorkspace` (clase)
 
@@ -843,6 +1152,14 @@ Every operation checks the principal's permissions before touching state.
 - `register_inference_contract(self, model_name: 'str', model_version: 'str', *, input: 'Contract', output: 'Contract') -> 'InferenceContract'`
 - `log_experiment(self, name: 'str', *, params: 'Mapping[str, Any]', metrics: 'Mapping[str, float]', message: 'str | None' = None) -> 'Commit'`: Record an experiment's hyper-parameters and metrics as dataset ``experiment_<name>``.
 - `experiment_results(self, name: 'str', rev: 'str' = 'HEAD') -> 'dict[str, Any]'`: The recorded row of experiment ``name`` at ``rev``.
+- `start_run(self, experiment: 'str', *, params: 'Mapping[str, Any] | None' = None, packages: 'Iterable[str]' = (), seed: 'int | None' = None, tags: 'Mapping[str, Any] | None' = None) -> 'Run'`: Open a tracked training run; use it as a context manager.
+- `sweep(self, experiment: 'str', train: 'Callable[[Run], Mapping[str, float] | None]', configs: 'Sequence[Mapping[str, Any]]', *, objective: 'str', mode: 'str' = 'max', packages: 'Iterable[str]' = (), seed: 'int' = 0) -> 'SweepResult'`: Run ``train(run)`` once per configuration, each as its own tracked run.
+- `runs(self, experiment: 'str', rev: 'str' = 'HEAD') -> 'list[RunRecord]'`: Every recorded run of ``experiment`` at ``rev`` (oldest first).
+- `run(self, experiment: 'str', run_id: 'str', rev: 'str' = 'HEAD') -> 'RunRecord'`
+- `artifact(self, experiment: 'str', run_id: 'str', name: 'str', rev: 'str' = 'HEAD') -> 'bytes'`: Bytes of an artifact logged by a run (verified against its SHA-256).
+- `best_run(self, experiment: 'str', objective: 'str', mode: 'str' = 'max', rev: 'str' = 'HEAD') -> 'RunRecord'`
+- `validate_model(self, package: 'ModelPackage', suite: 'ValidationSuite', data: 'Records', *, champion: 'ModelPackage | str | None' = 'production', champion_rev: 'str' = 'main', allowed_modules: 'tuple[str, ...]' = (), reference: 'Records | None' = None, current: 'Records | None' = None) -> 'ValidationReport'`: Run the validation gate on ``package``.
+- `register_model(self, package: 'ModelPackage', report: 'ValidationReport', *, message: 'str | None' = None) -> 'Commit'`: Register ``package`` in ``staging`` on the current experiment branch.
 
 ### `datakern.roles.InferenceContract` (clase)
 
@@ -852,6 +1169,7 @@ Binds a model version to the contracts of its inputs and outputs.
 - `validate_input(self, data: 'Any') -> 'Records'`
 - `validate_output(self, data: 'Any') -> 'Records'`
 - `to_dict(self) -> 'dict[str, Any]'`
+- `from_dict(cls, data: 'Mapping[str, Any]') -> 'InferenceContract'`
 
 ### `datakern.roles.IngestResult` (clase)
 
@@ -871,6 +1189,8 @@ Every operation checks the principal's permissions before touching state.
 
 - `promote(self, source: 'str', target: 'str' = 'main', *, require_manifests: 'bool' = False, reason: 'str | None' = None) -> 'str'`: Fast-forward ``target`` (production) to ``source``.
 - `rollback(self, to: 'str' = 'HEAD~1', *, branch: 'str' = 'main', reason: 'str | None' = None) -> 'str'`
+- `promote_model(self, name: 'str', version: 'str', *, source: 'str', target: 'str' = 'main', reason: 'str | None' = None) -> 'Commit'`: Make a staged, validated ``name@version`` from ``source`` the production version on ``target``.
+- `rollback_model(self, name: 'str', *, target: 'str' = 'main', to_version: 'str | None' = None, reason: 'str | None' = None) -> 'Commit'`: Restore the previous (or a given archived) production version of ``name`` on ``target``.
 - `audit_log(self, *, verify: 'bool' = True, anchor: 'tuple[int, str] | None' = None) -> 'list[dict[str, Any]]'`
 - `audit_head(self) -> 'tuple[int, str]'`: Anchor of the audit log to store outside the repository (see ``Repository.audit_head``).
 
@@ -906,6 +1226,9 @@ Every operation checks the principal's permissions before touching state.
 - `branch(self, name: 'str', start: 'str' = 'HEAD', *, checkout: 'bool' = False) -> 'str'`
 - `checkout(self, rev: 'str') -> 'None'`
 - `snapshot_features(self, feature_set: 'FeatureSet', *, rev: 'str' = 'HEAD', split: 'Split | None' = None, sample: 'float | None' = None, sample_seed: 'int' = 0, message: 'str | None' = None) -> 'tuple[Commit, FeatureSnapshot]'`: Freeze ``feature_set`` from its source at ``rev`` and commit the partitions.
+- `models(self, rev: 'str' = 'HEAD') -> 'ModelRegistry'`: The model registry at ``rev``.
+- `load_model(self, name: 'str', version: 'str | None' = None, *, stage: 'str | None' = None, rev: 'str' = 'main', allowed_modules: 'tuple[str, ...]' = (), allow_pickle: 'bool' = False) -> 'ModelPackage'`: Load a registered package (default: the production version on ``main``), hash-verified.
+- `score_batch(self, model: 'ModelPackage | Predictor', dataset: 'str', *, rev: 'str' = 'HEAD', output: 'str | None' = None, chunk_size: 'int' = 1000, message: 'str | None' = None) -> 'Commit'`: Batch inference over ``dataset@rev``; commits ``predictions.<model>`` with its lineage.
 
 ### `datakern.roles.acting_as(principal: 'Principal', *, policy: 'Policy | None' = None) -> 'Iterator[Principal]'`
 

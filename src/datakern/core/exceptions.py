@@ -171,6 +171,26 @@ class FeatureSnapshotError(AnalyticsError):
     """A feature snapshot is malformed, missing or not reproducible."""
 
 
+class ModelError(DatakernError):
+    """Base class for training, packaging, registry and serving errors (Layer 3)."""
+
+
+class ModelValidationError(ModelError):
+    """A model failed its pre-registration validation gate."""
+
+    def __init__(self, message: str, report: Any = None) -> None:
+        super().__init__(message)
+        self.report = report
+
+
+class PackageIntegrityError(ModelError):
+    """A model package is malformed or does not match its recorded hashes."""
+
+
+class ServingError(ModelError):
+    """A prediction request could not be served."""
+
+
 __all__ = [
     "AnalyticsError",
     "CheckpointError",
@@ -188,6 +208,10 @@ __all__ = [
     "DirtyStateError",
     "ExpressionError",
     "FeatureSnapshotError",
+    "ModelError",
+    "ModelValidationError",
+    "PackageIntegrityError",
+    "ServingError",
     "LockTimeoutError",
     "ManifestIntegrityError",
     "MetricDefinitionError",

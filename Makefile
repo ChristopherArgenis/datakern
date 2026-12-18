@@ -49,6 +49,7 @@ use-cases:
 	PYTHONPATH=src $(PYTHON) examples/use_cases/ml_experiment.py
 	PYTHONPATH=src $(PYTHON) examples/use_cases/live_inference.py
 	PYTHONPATH=src $(PYTHON) examples/use_cases/analytics_layer2.py
+	PYTHONPATH=src $(PYTHON) examples/use_cases/ml_lifecycle.py
 
 prototype:
 	PYTHONPATH=src $(PYTHON) examples/prototype.py

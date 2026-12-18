@@ -5,6 +5,29 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Unreleased]
 
+### Capa 3 — Ciencia de datos e inferencia
+- `datakern.ml.tracking`: runs con parámetros inmutables, historial de métricas por paso,
+  entradas fijadas a *snapshots* o *feature snapshots*, entorno, huella de código y artefactos;
+  `grid`, `random_search` y `sweep` con semillas deterministas.
+- `datakern.ml.evaluation`: métricas de clasificación y regresión; PSI, KS, z de proporciones,
+  Welch, *bootstrap* pareado y Page-Hinkley; `ValidationSuite` con `MetricFloor`,
+  `NoDegradation`, `DataDrift`, `ConceptDrift` y `LatencyBudget`.
+- `datakern.ml.packaging`: `ModelPackage` determinista y verificado por hash con contrato de
+  inferencia, transformación de entrada (expresiones), dependencias y linaje; sabor `state`
+  con lista blanca de clases y `pickle` solo con autorización explícita.
+- `datakern.ml.registry`: staging → producción → rollback versionado en el repositorio;
+  `register_model`, `promote_model`, `rollback_model`, `load_model`.
+- `datakern.ml.serving`: `Predictor` con telemetría y `DriftMonitor`, `batch_predict` y
+  `score_batch` con linaje, servidor HTTP autenticado (`serve_models`, `ModelClient`) y
+  `StreamScorer` síncrono/asíncrono.
+- Permiso `model:invoke`; `Repository.commit(branch=...)`; CLI `datakern inspect-model`.
+- Suite adversaria de la Capa 3 (corrupción de paquetes, peticiones hostiles, concurrencia,
+  referencias de clase maliciosas) y caso de uso `examples/use_cases/ml_lifecycle.py`.
+
+### Corregido
+- La lectura de un paquete de modelo con CRC o stream comprimido corrupto lanzaba
+  `zipfile.BadZipFile` en lugar de `PackageIntegrityError` (encontrado por *fuzzing*).
+
 ### Capa 2 — Analítica y exploración
 - `datakern.analytics`: expresiones (`col`, `lit`, `when`, `coalesce`, `count_rows`) con nulos
   estilo SQL, serialización canónica y huella.

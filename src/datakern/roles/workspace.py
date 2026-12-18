@@ -13,6 +13,9 @@ from datakern.state.repository import Repository
 
 if TYPE_CHECKING:
     from datakern.analytics.features import FeatureSet, FeatureSnapshot, Split
+    from datakern.ml.packaging import ModelPackage
+    from datakern.ml.registry import ModelRegistry
+    from datakern.ml.serving import Predictor
 
 
 class RoleWorkspace:
@@ -84,14 +87,22 @@ class RoleWorkspace:
         self.repo.checkout(rev)
 
     def _commit(
-        self, message: str, *, deploy_permission: Permission = Permission.DEPLOY_PRODUCTION, **kwargs: Any
+        self,
+        message: str,
+        *,
+        deploy_permission: Permission = Permission.DEPLOY_PRODUCTION,
+        branch: str | None = None,
+        **kwargs: Any,
     ) -> Commit:
-        branch = self.repo.current_branch()
-        self._require(Permission.STATE_COMMIT, action="commit", target=branch)
-        if self.policy.is_protected(branch):
-            self._require(deploy_permission, action="write_protected_branch", target=branch)
+        """Commit on ``branch`` (default: the checked-out branch) after the permission checks."""
+        target = branch or self.repo.current_branch()
+        self._require(Permission.STATE_COMMIT, action="commit", target=target)
+        if self.policy.is_protected(target):
+            self._require(deploy_permission, action="write_protected_branch", target=target)
         kwargs.setdefault("author", self.principal.name)
-        return self.repo.commit(message, expected_branch=branch, **kwargs)
+        if branch is not None:
+            return self.repo.commit(message, branch=branch, **kwargs)
+        return self.repo.commit(message, expected_branch=target, **kwargs)
 
     # Layer 2: frozen feature snapshots ------------------------------- #
     def snapshot_features(
@@ -114,9 +125,7 @@ class RoleWorkspace:
         self._require(Permission.FEATURE_SNAPSHOT, Permission.DATA_READ, action="snapshot_features",
                       target=feature_set.name)  # fmt: skip
         snap = freeze(self.repo, feature_set, rev=rev, split=split, sample=sample, sample_seed=sample_seed)
-        deploy = Permission.DEPLOY_REPORTING
-        if not self.can(deploy) and self.can(Permission.DEPLOY_INGESTION):
-            deploy = Permission.DEPLOY_INGESTION
+        deploy = self._publish_permission()
         parts = ", ".join(f"{p}={info['rows']}" for p, info in snap.metadata["partitions"].items())
         commit = self._commit(
             message or f"feature snapshot {feature_set.name}@{feature_set.version} ({parts})",
@@ -126,6 +135,75 @@ class RoleWorkspace:
             metadata={"feature_snapshot": snap.metadata},
         )
         return commit, snap
+
+    def _publish_permission(self) -> Permission:
+        """Deploy permission for publishing derived data on a protected branch."""
+        deploy = Permission.DEPLOY_REPORTING
+        if not self.can(deploy) and self.can(Permission.DEPLOY_INGESTION):
+            deploy = Permission.DEPLOY_INGESTION
+        return deploy
+
+    # Layer 3: model consumption -------------------------------------- #
+    def models(self, rev: str = "HEAD") -> ModelRegistry:
+        """The model registry at ``rev``."""
+        from datakern.ml.registry import ModelRegistry
+
+        self._require(Permission.SCHEMA_READ, action="list_models", target=rev)
+        return ModelRegistry(self.repo, rev)
+
+    def load_model(
+        self,
+        name: str,
+        version: str | None = None,
+        *,
+        stage: str | None = None,
+        rev: str = "main",
+        allowed_modules: tuple[str, ...] = (),
+        allow_pickle: bool = False,
+    ) -> ModelPackage:
+        """Load a registered package (default: the production version on ``main``), hash-verified."""
+        from datakern.ml.registry import ModelRegistry
+
+        self._require(
+            Permission.MODEL_INVOKE, action="load_model", target=f"{name}@{version or stage or rev}"
+        )
+        return ModelRegistry(self.repo, rev).load(
+            name, version, stage=stage, allow_pickle=allow_pickle, allowed_modules=allowed_modules
+        )
+
+    def score_batch(
+        self,
+        model: ModelPackage | Predictor,
+        dataset: str,
+        *,
+        rev: str = "HEAD",
+        output: str | None = None,
+        chunk_size: int = 1000,
+        message: str | None = None,
+    ) -> Commit:
+        """Batch inference over ``dataset@rev``; commits ``predictions.<model>`` with its lineage."""
+        from datakern.analytics.lazy import LazyFrame
+        from datakern.ml.serving import batch_predict
+
+        package: ModelPackage = model.package if hasattr(model, "package") else model
+        self._require(Permission.DATA_READ, Permission.MODEL_INVOKE, action="score_batch",
+                      target=f"{package.ref} on {dataset}")  # fmt: skip
+        frame = LazyFrame.scan(self.repo, dataset, rev)
+        rows = list(batch_predict(model, frame, chunk_size=chunk_size))
+        target = output or f"predictions.{package.name}"
+        lineage = {
+            "model": package.ref,
+            "fingerprint": package.fingerprint,
+            "inputs": frame.sources(),
+            "rows": len(rows),
+        }
+        return self._commit(
+            message or f"batch predictions {package.ref} on {dataset} ({len(rows)} rows)",
+            data={target: rows},
+            include_staged=False,
+            deploy_permission=self._publish_permission(),
+            metadata={"predictions": lineage},
+        )
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(principal={self.principal.name!r}, repo={str(self.repo.root)!r})"
