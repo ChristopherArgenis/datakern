@@ -67,6 +67,51 @@ class Unpicklable:
         return [{"score": 0.5, "score_label": False} for _ in rows]
 
 
+class Lazy(Doubler):
+    """Returns a generator of rows."""
+
+    def predict(self, rows):
+        return (o for o in super().predict(rows))
+
+
+class Scalar(Doubler):
+    """Returns bare numbers instead of rows."""
+
+    def predict(self, rows):
+        return [0.5 for _ in rows]
+
+
+class Repickled:
+    """Pickles to different bytes every time, as a set does under hash randomization."""
+
+    pickles = 0
+
+    def predict(self, rows):
+        return [{"score": 0.5, "score_label": False} for _ in rows]
+
+    def __getstate__(self):
+        type(self).pickles += 1
+        return {"n": type(self).pickles}
+
+
+def _forge(pkg, **changes: bytes) -> bytes:
+    """A package whose files are changed *and* whose hashes and fingerprint are recomputed."""
+    import hashlib
+
+    from datakern._canonical import fingerprint
+
+    files = {k: v for k, v in pkg._files.items() if k != "datakern-package.json"}
+    files.update(changes)
+    hashes = {k: hashlib.sha256(v).hexdigest() for k, v in sorted(files.items())}
+    header = {"format": ml.packaging.FORMAT, "name": pkg.name, "version": pkg.version, "flavor": pkg.flavor}
+    manifest = {**header, "files": hashes, "fingerprint": fingerprint({**header, "files": hashes})}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, content in {**files, "datakern-package.json": json.dumps(manifest).encode()}.items():
+            zf.writestr(name, content)
+    return buf.getvalue()
+
+
 def _rezip(data: bytes, edit) -> bytes:
     """Rewrite a package archive, letting ``edit(name, content)`` change file contents."""
     src = zipfile.ZipFile(io.BytesIO(data))
@@ -188,6 +233,37 @@ def test_pickle_flavor_is_opt_in(churn_contracts, monkeypatch):
     assert ml.verify_package(pkg.to_bytes())["fingerprint"] == pkg.fingerprint
 
 
+def test_a_pickle_that_re_pickles_differently_still_loads(churn_contracts):
+    pkg = ml.ModelPackage.build("churn", "1.0.0", Repickled(), churn_contracts(), flavor="pickle",
+                                passthrough=["customer_id"])  # fmt: skip
+    data = pkg.to_bytes()
+    loaded = ml.ModelPackage.from_bytes(data, allow_pickle=True)
+    assert loaded.fingerprint == pkg.fingerprint and loaded.to_bytes() == data
+    assert loaded.predict(REQUEST)[0]["score"] == 0.5
+
+
+def test_well_hashed_but_malformed_content_is_an_integrity_error(churn_package):
+    pkg = churn_package()
+    assert ml.ModelPackage.from_bytes(_forge(pkg)).fingerprint  # the forger itself is sound
+    for path, content in [
+        ("transform.json", b'{"features": 5, "passthrough": []}'),
+        ("contract.json", b"[]"),
+        ("model.json", b'{"ref": {"module": "datakern.ml.models", "qualname": "LogisticRegression"}}'),
+        ("lineage.json", b"not json"),
+        ("metadata.json", b'{"b": 1,  "a": 2}'),  # valid JSON, but not what the package wrote
+    ]:
+        with pytest.raises(dk.PackageIntegrityError):
+            ml.ModelPackage.from_bytes(_forge(pkg, **{path: content}))
+
+
+def test_model_output_must_be_one_mapping_per_row(churn_contracts):
+    lazy = ml.ModelPackage.build("churn", "1.0.0", Lazy(), churn_contracts(), passthrough=["customer_id"])
+    assert len(lazy.predict(REQUEST)) == 2  # any iterable of rows is fine
+    scalar = ml.ModelPackage.build("churn", "1.0.0", Scalar(), churn_contracts(), passthrough=["customer_id"])
+    with pytest.raises(dk.ServingError, match="one mapping per row"):
+        scalar.predict(REQUEST)
+
+
 def test_environment_mismatch_is_reported(churn_package):
     pkg = churn_package()
     pkg.environment = {**pkg.environment, "python": "2.7.18", "packages": {"numpy": "0.0.1", "pytest": None}}
@@ -300,6 +376,52 @@ def test_promotion_rollback_and_audit(staged, repo, churn_package):
     assert actions.count("promote_model") >= 2 and actions.count("rollback_model") >= 2
 
 
+def test_repeated_rollbacks_walk_back_through_history(staged, repo, churn_package):
+    for version, epochs in (("1.0.0", 150), ("2.0.0", 60), ("3.0.0", 40)):
+        model = ml.LogisticRegression(["tenure", "tickets"], epochs=epochs).fit(
+            churn_package.train, "churned"
+        )
+        staged(version, model=model)
+    admin = dk.PlatformAdminWorkspace(repo, adm)
+    for version in ("1.0.0", "2.0.0", "3.0.0"):
+        admin.promote_model("churn", version, source="exp/churn")
+
+    def live():
+        return ml.ModelRegistry(repo, "main").production("churn")["version"]
+
+    admin.rollback_model("churn")
+    assert live() == "2.0.0"
+    admin.rollback_model("churn")
+    assert live() == "1.0.0"  # not back to 3.0.0, which was just rolled back
+    with pytest.raises(dk.ModelError, match="no earlier production version"):
+        admin.rollback_model("churn")
+    admin.rollback_model("churn", to_version="3.0.0")  # explicit: allowed
+    assert live() == "3.0.0"
+    archived = ml.ModelRegistry(repo, "main").entry("churn", "2.0.0")["history"][-1]
+    assert archived["stage"] == ARCHIVED and archived["rolled_back"] is True
+
+
+def test_champion_and_candidate_with_different_inputs(staged, repo, churn_package, churn_contracts):
+    staged("1.0.0")
+    dk.PlatformAdminWorkspace(repo, adm).promote_model("churn", "1.0.0", source="exp/churn")
+    base = churn_contracts("2.0.0")
+    wider = dk.Contract.define(
+        "cnt_churn_in",
+        "2.0.0",
+        [*(f.to_dict() for f in base.input.schema.fields), {"name": "plan", "type": "string"}],
+    )
+    rows = [{**r, "plan": "basic"} for r in churn_package.train]
+    model = ml.LogisticRegression(["tenure", "tickets"]).fit(rows, "churned")
+    candidate = ml.ModelPackage.build(
+        "churn", "2.0.0", model, ml.InferenceContract("churn", "2.0.0", wider, base.output),
+        passthrough=["customer_id"],
+    )  # fmt: skip
+    suite = ml.ValidationSuite("churned", [ml.NoDegradation("roc_auc")])
+    holdout = [{**r, "plan": "basic"} for r in staged.holdout]
+    report = staged.scientist.validate_model(candidate, suite, holdout)
+    assert report.passed and not report.results[0].skipped  # the champion saw only its own columns
+
+
 def test_validate_against_the_production_champion(staged, repo, churn_package):
     staged("1.0.0")
     dk.PlatformAdminWorkspace(repo, adm).promote_model("churn", "1.0.0", source="exp/churn")
@@ -354,6 +476,9 @@ def test_predictor_telemetry_and_online_drift(churn_package, churn_rows):
         predictor.report_outcome(0.0)
     alerts = [predictor.report_outcome(1.0) for _ in range(80)]
     assert any(a and a["kind"] == "concept_drift" for a in alerts)
+    columnar = {"customer_id": ["a", "b"], "tenure": [1, 2], "tickets": [0, 1]}
+    seen = monitor.seen
+    assert len(predictor.predict(columnar)) == 2 and monitor.seen == seen + 2  # monitor gets rows, not keys
 
 
 def test_batch_scoring_commits_predictions_with_lineage(repo, churn_package, churn_rows):
@@ -416,6 +541,7 @@ def test_streaming_isolates_bad_events(churn_package):
     events = [*REQUEST, {"customer_id": "bad", "tenure": -1, "tickets": 0}, *REQUEST]
     out = list(scorer.process(events))
     assert [r["customer_id"] for r in out] == ["c1", "c2", "c1", "c2"] and scorer.rejected == 1
+    assert scorer.predictor.counters["rejected"] == 1  # the failed micro-batch is not counted twice
     kinds = [
         json.loads(decode_frame(f).payload)["event"] for f in sub.poll() if decode_frame(f).kind == KIND_EVENT
     ]

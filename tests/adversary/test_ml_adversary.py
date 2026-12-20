@@ -75,6 +75,7 @@ def test_hostile_requests_get_clean_errors(churn_package):
             _raw(port, "POST", "/v1/models/churn:predict", b"x", {**auth, "Content-Length": "999999999"})
             == 413
         )
+        assert _raw(port, "POST", "/v1/models/churn:predict", b"x", {**auth, "Content-Length": "abc"}) == 400
         assert _raw(port, "POST", "/v1/models/../../etc:predict", b"{}", auth) == 404
         assert _raw(port, "GET", "/v1/models/churn") == 401
         assert _raw(port, "DELETE", "/v1/models/churn", headers=auth) == 501

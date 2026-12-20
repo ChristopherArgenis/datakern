@@ -17,6 +17,7 @@ frames and an optional online :class:`DriftMonitor`:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import math
 import struct
@@ -29,6 +30,7 @@ from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from datakern._tabular import to_records
 from datakern.core.exceptions import ContractViolationError, ModelError, PermissionDeniedError, ServingError
 from datakern.ml.evaluation import PageHinkley, psi
 from datakern.ml.packaging import ModelPackage
@@ -146,11 +148,19 @@ class Predictor:
         return self.package.name
 
     def predict(self, rows: Any) -> list[dict[str, Any]]:
+        return self._predict(rows, count_rejected=True)
+
+    def _predict(self, rows: Any, *, count_rejected: bool) -> list[dict[str, Any]]:
+        if self.monitor is not None:
+            # The monitor needs row mappings; columnar or frame inputs are converted once here.
+            with contextlib.suppress(TypeError):
+                rows = to_records(rows)
         t0 = time.perf_counter()
         try:
             out = self.package.predict(rows)
         except ContractViolationError:
-            self._count("rejected")
+            if count_rejected:
+                self._count("rejected")
             raise
         except Exception:
             self._count("errors")
@@ -165,8 +175,7 @@ class Predictor:
             value = float(first) if isinstance(first, (int, float)) else math.nan
             self.stream.emit(PREDICTION_FRAME.pack(latency_ms, len(out), value), kind=KIND_PREDICTION)
         if self.monitor is not None:
-            inputs = rows if isinstance(rows, list) else list(rows)
-            for alert in self.monitor.observe(inputs):
+            for alert in self.monitor.observe(rows):
                 self._alert(alert)
         return out
 
@@ -316,7 +325,11 @@ def serve_models(
             found = self._predictor(self.path.removeprefix("/v1/models/").removesuffix(":predict"))
             if found is None:
                 return
-            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                self._reply(400, {"error": "invalid Content-Length"})
+                return
             if length <= 0 or length > MAX_REQUEST_BYTES:
                 self._reply(413, {"error": "request too large or empty"})
                 return
@@ -420,7 +433,8 @@ class StreamScorer:
 
     def _score(self, batch: list[dict[str, Any]]) -> list[dict[str, Any]]:
         try:
-            return self.predictor.predict(batch)
+            # A multi-event batch is retried event by event, so only single events count as rejected.
+            return self.predictor._predict(batch, count_rejected=len(batch) == 1)
         except ContractViolationError as exc:
             if len(batch) > 1:  # isolate the bad event(s)
                 out = []

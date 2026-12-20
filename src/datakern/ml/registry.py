@@ -185,7 +185,11 @@ def promotion_changes(
     if manifest["fingerprint"] != entry["fingerprint"]:
         raise PackageIntegrityError(f"{name}@{version}: stored package does not match the registry")
     report = src.report(name, version)
-    if not report.passed or report.subject != entry["fingerprint"]:
+    if (
+        not report.passed
+        or report.subject != entry["fingerprint"]
+        or report.fingerprint != entry["report_fingerprint"]
+    ):
         raise ModelValidationError(f"{name}@{version} has no passing validation report", report)
     dst = ModelRegistry(repo, target)
     rows = dst.entries()
@@ -229,7 +233,14 @@ def rollback_changes(
     to_version: str | None = None,
     reason: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Registry rows that restore the previous (or a given archived) production version."""
+    """Registry rows that restore the previous (or a given archived) production version.
+
+    Without ``to_version`` the target is the archived version that was most
+    recently in production, skipping versions that were themselves rolled
+    back: repeated rollbacks walk back through history (v3 → v2 → v1) instead
+    of bouncing to the version just abandoned. ``to_version`` may name any
+    version that was ever in production, rolled back or not.
+    """
     dst = ModelRegistry(repo, target)
     rows = dst.entries()
     live = next((r for r in rows if r["name"] == name and r["stage"] == PRODUCTION), None)
@@ -240,16 +251,25 @@ def rollback_changes(
         times = [e["at"] for e in row["history"] if e["stage"] == PRODUCTION]
         return max(times) if times else -1.0
 
+    def rolled_back(row: Mapping[str, Any]) -> bool:
+        archived = [e for e in row["history"] if e["stage"] == ARCHIVED]
+        return bool(archived) and bool(archived[-1].get("rolled_back"))
+
     candidates = [r for r in rows if r["name"] == name and r["stage"] == ARCHIVED and last_production(r) >= 0]
     if to_version is not None:
         candidates = [r for r in candidates if r["version"] == to_version]
         if not candidates:
             raise ModelError(f"{name}@{to_version} was never in production on {target}")
+    else:
+        candidates = [r for r in candidates if not rolled_back(r)]
     if not candidates:
         raise ModelError(f"model {name!r} has no earlier production version to roll back to")
     back = max(candidates, key=last_production)
     live["stage"] = ARCHIVED
-    live["history"] = [*live["history"], _event(ARCHIVED, by, reason or f"rolled back to {back['version']}")]
+    live["history"] = [
+        *live["history"],
+        _event(ARCHIVED, by, reason or f"rolled back to {back['version']}", rolled_back=True),
+    ]
     back["stage"] = PRODUCTION
     back["history"] = [*back["history"], _event(PRODUCTION, by, reason, rollback_from=live["version"])]
     meta = {

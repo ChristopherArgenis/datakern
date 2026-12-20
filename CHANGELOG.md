@@ -28,6 +28,25 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 - La lectura de un paquete de modelo con CRC o stream comprimido corrupto lanzaba
   `zipfile.BadZipFile` en lugar de `PackageIntegrityError`, y en Python 3.10/3.11 un bit de
   cifrado volteado lanzaba `RuntimeError` (ambos encontrados por *fuzzing*).
+- Revisión de la Capa 3:
+  - Dos `rollback_model` seguidos regresaban a la versión que se acababa de revertir; ahora
+    retroceden en la historia y una versión revertida solo vuelve con `to_version`.
+  - Un paquete `pickle` válido podía rechazarse al cargarlo porque volver a serializar el modelo
+    no da los mismos bytes (p. ej. conjuntos con *hash randomization*). Ahora se conservan los
+    bytes verificados del modelo.
+  - Un paquete con hashes correctos pero contenido mal formado lanzaba `TypeError`/`KeyError`;
+    ahora lanza `PackageIntegrityError`.
+  - La validación fallaba si el candidato tenía una columna de entrada que el campeón no
+    declara: cada modelo empaquetado recibe solo las columnas de su contrato de entrada.
+  - `ConceptDrift` trata las etiquetas 0/1 enteras como clasificación (antes usaba Welch).
+  - `Predictor` con monitor de drift fallaba con entradas columnares; un micro-batch rechazado
+    en streaming se contaba dos veces; un `Content-Length` no numérico cerraba la conexión sin
+    respuesta (ahora 400).
+  - Un modelo que devolvía un generador o valores sueltos producía errores internos; ahora se
+    acepta cualquier iterable de filas y lo demás es `ServingError`.
+  - `sweep` ocultaba un fallo al guardar un run; ahora se propaga.
+  - `run.rng()` devolvía un generador nuevo en cada llamada (repetía los mismos números).
+  - La promoción comprueba además que el reporte guardado sea el mismo con el que se registró.
 
 ### Capa 2 — Analítica y exploración
 - `datakern.analytics`: expresiones (`col`, `lit`, `when`, `coalesce`, `count_rows`) con nulos

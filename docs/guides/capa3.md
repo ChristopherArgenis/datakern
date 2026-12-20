@@ -140,7 +140,9 @@ dk.DataAnalystWorkspace(repo, p).load_model("churn")          # producción en m
   `name@version` ya registrado con otro paquete se rechaza.
 - **Promoción.** Solo copia a `main` el paquete y el registro, no el resto del experimento.
   La versión que estaba en producción pasa a `archived`.
-- **Rollback.** Restaura la producción anterior, o la versión archivada que se indique.
+- **Rollback.** Restaura la producción anterior, o la versión archivada que se indique. Los
+  rollbacks seguidos retroceden en la historia (v3 → v2 → v1): una versión que ya fue revertida
+  no vuelve sola a producción, solo si se pide con `to_version`.
 - **Auditoría.** Todo queda en el log de auditoría encadenado y en los metadatos del commit.
 
 | Acción | Permiso | Rol por defecto |

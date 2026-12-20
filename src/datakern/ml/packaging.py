@@ -292,22 +292,43 @@ class ModelPackage:
         """
         manifest, files = _read_verified(data)
         header = {k: manifest[k] for k in ("format", "name", "version", "flavor")}
+        if header["flavor"] == PICKLE and not allow_pickle:
+            raise PackageIntegrityError(
+                f"{header['name']}@{header['version']} is a pickle package; "
+                "load it with allow_pickle=True only if you trust its author"
+            )
+        try:
+            package = cls._from_files(header, files, allowed_modules)
+        except (ModelError, ContractViolationError):
+            raise
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError, pickle.UnpicklingError) as exc:
+            # Hashes match, so this is a well-formed archive with malformed content.
+            raise PackageIntegrityError(
+                f"malformed model package content: {type(exc).__name__}: {exc}"
+            ) from None
+        model_file = "model.pkl" if header["flavor"] == PICKLE else "model.json"
+        for path, content in files.items():
+            # The model file is kept as verified: re-pickling (set order, protocol
+            # details) or a lossy to_state() must not invalidate a sound package.
+            if path != model_file and package._files[path] != content:
+                raise PackageIntegrityError(f"{path} does not re-serialize to its recorded content")
+        package._files = {**files, MANIFEST: json.dumps(manifest, sort_keys=True, indent=2).encode()}
+        return package
 
+    @classmethod
+    def _from_files(
+        cls, header: Mapping[str, Any], files: Mapping[str, bytes], allowed_modules: Iterable[str]
+    ) -> ModelPackage:
         def doc(path: str) -> Any:
             return json.loads(files[path])
 
         if header["flavor"] == PICKLE:
-            if not allow_pickle:
-                raise PackageIntegrityError(
-                    f"{header['name']}@{header['version']} is a pickle package; "
-                    "load it with allow_pickle=True only if you trust its author"
-                )
             model = pickle.loads(files["model.pkl"])
         else:
             spec = doc("model.json")
             model = model_from_state(spec["ref"], spec["state"], allowed_modules)
         transform = doc("transform.json")
-        package = cls(
+        return cls(
             header["name"],
             header["version"],
             model,
@@ -319,9 +340,6 @@ class ModelPackage:
             doc("metadata.json"),
             header["flavor"],
         )
-        if package.fingerprint != manifest["fingerprint"]:
-            raise PackageIntegrityError("package does not re-serialize to its recorded fingerprint")
-        return package
 
     # ---------------------------------------------------------------- #
     def check_environment(self, *, strict: bool = False) -> list[str]:
@@ -352,13 +370,15 @@ class ModelPackage:
         inputs = self.contract.validate_input(rows)
         feats = self.features(inputs)
         try:
-            out = self.model.predict(feats)
+            out = list(self.model.predict(feats))
         except ContractViolationError:
             raise
         except Exception as exc:
             raise ServingError(f"{self.ref}: model failed: {type(exc).__name__}: {exc}") from exc
         if len(out) != len(inputs):
             raise ServingError(f"{self.ref}: model returned {len(out)} rows for {len(inputs)} inputs")
+        if not all(isinstance(o, Mapping) for o in out):
+            raise ServingError(f"{self.ref}: model must return one mapping per row")
         merged = [{**{p: i[p] for p in self.passthrough}, **o} for i, o in zip(inputs, out, strict=True)]
         return self.contract.validate_output(merged)
 

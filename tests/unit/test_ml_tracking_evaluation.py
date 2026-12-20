@@ -121,6 +121,25 @@ def test_sweep_keeps_going_after_a_failure_and_picks_the_best(lab):
         dk.DataScientistWorkspace(lab.repo, ana).sweep("churn", train, configs, objective="auc")
 
 
+def test_a_run_that_cannot_be_committed_stops_the_sweep(lab, monkeypatch):
+    def broken(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(lab, "_commit_run", broken)
+    with pytest.raises(OSError, match="disk full"):
+        lab.sweep("churn", lambda run: {"auc": 0.5}, [{"lr": 0.1}], objective="auc")
+
+
+def test_run_rng_is_one_reproducible_stream(lab):
+    with lab.start_run("churn", seed=7) as run:
+        draws = [run.rng().random() for _ in range(3)]
+    assert run.rng() is run.rng() and len(set(draws)) == 3
+    import random
+
+    expected = random.Random(7)
+    assert draws == [expected.random() for _ in range(3)]
+
+
 def test_search_spaces_are_deterministic():
     space = {"lr": ml.LogUniform(1e-4, 1e-1), "depth": ml.IntUniform(2, 6), "act": ["relu", "tanh"]}
     a, b = ml.random_search(space, 20, seed=3), ml.random_search(space, 20, seed=3)
@@ -285,3 +304,18 @@ def test_skipped_checks_and_report_round_trip(churn_package, churn_rows):
         ml.ValidationReport.from_dict(forged)
     with pytest.raises(dk.ModelError, match="label"):
         suite.run(pkg, [{"customer_id": "x", "tenure": 1, "tickets": 1}], champion=pkg)
+
+
+def test_concept_drift_treats_0_1_integer_labels_as_classification(churn_package, churn_rows):
+    pkg = churn_package()
+
+    def as_int(rows):
+        return [{**r, "churned": int(r["churned"])} for r in rows]
+
+    suite = ml.ValidationSuite("churned", [ml.ConceptDrift()])
+    for holdout, current in [
+        (churn_rows(300, seed=3), churn_rows(300, seed=9, flip=0.4)),
+        (as_int(churn_rows(300, seed=3)), as_int(churn_rows(300, seed=9, flip=0.4))),
+    ]:
+        result = suite.run(pkg, holdout, current=current).results[0]
+        assert result.details["test"] == "two_proportion_z" and not result.passed

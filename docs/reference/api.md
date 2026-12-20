@@ -1003,7 +1003,7 @@ A training run; use it as a context manager.
 - `run_id` *(propiedad)*
 - `params` *(propiedad)*
 - `metrics` *(propiedad)*
-- `rng(self) -> 'random.Random'`: A random generator seeded with the run's seed (0 when none was given).
+- `rng(self) -> 'random.Random'`: The run's random generator, seeded with its seed (0 when none was given).
 - `log_param(self, name: 'str', value: 'Any') -> 'None'`
 - `log_params(self, params: 'Mapping[str, Any]') -> 'None'`
 - `log_metric(self, name: 'str', value: 'float', *, step: 'int | None' = None) -> 'None'`

@@ -212,6 +212,7 @@ class Run:
         self._steps: dict[str, int] = {}
         self.commit: Any = None
         self._closed = False
+        self._rng: random.Random | None = None
         if params:
             self.log_params(params)
         for k, v in (tags or {}).items():
@@ -231,8 +232,14 @@ class Run:
         return dict(self.record.metrics)
 
     def rng(self) -> random.Random:
-        """A random generator seeded with the run's seed (0 when none was given)."""
-        return random.Random(self.record.seed or 0)
+        """The run's random generator, seeded with its seed (0 when none was given).
+
+        Every call returns the same generator, so successive draws continue
+        one reproducible stream instead of restarting it.
+        """
+        if self._rng is None:
+            self._rng = random.Random(self.record.seed or 0)
+        return self._rng
 
     def _open(self) -> None:
         if self._closed:

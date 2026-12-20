@@ -9,7 +9,6 @@ containers or serverless); the run records what it used and produced.
 
 from __future__ import annotations
 
-import contextlib
 import secrets
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
@@ -190,12 +189,17 @@ class DataScientistWorkspace(RoleWorkspace):
                 seed=seed + i,
                 tags={"sweep": sweep_id, "trial": i},
             )
-            # A failing configuration is recorded as a failed run; the sweep goes on.
-            with contextlib.suppress(Exception), run:
-                run.log_code(train)
-                metrics = train(run)
-                if metrics:
-                    run.log_metrics(metrics)
+            # A failing configuration is recorded as a failed run and the sweep goes on;
+            # a run that could not be committed is an error, not a failed trial.
+            try:
+                with run:
+                    run.log_code(train)
+                    metrics = train(run)
+                    if metrics:
+                        run.log_metrics(metrics)
+            except Exception:
+                if run.commit is None:
+                    raise
             records.append(run.record)
         return SweepResult(experiment, objective, mode, records)
 

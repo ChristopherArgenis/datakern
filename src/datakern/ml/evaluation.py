@@ -68,6 +68,11 @@ def _is_numeric(values: Iterable[Any]) -> bool:
     return all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values)
 
 
+def _is_binary(labels: Iterable[Any]) -> bool:
+    """Booleans, or integers that are all 0 or 1 (a common encoding of binary labels)."""
+    return all(isinstance(v, bool) or (isinstance(v, int) and v in (0, 1)) for v in labels)
+
+
 def psi(reference: Sequence[Any], current: Sequence[Any], *, bins: int = 10, eps: float = 1e-4) -> float:
     """Population stability index of ``current`` against ``reference``.
 
@@ -392,8 +397,7 @@ class EvalContext:
 
     def scores(self, model: Predicts, rows: Sequence[Mapping[str, Any]], key: str) -> list[Any]:
         if key not in self._cache:
-            # The label never reaches the model: no leakage, and strict input contracts hold.
-            out = model.predict([{k: v for k, v in r.items() if k != self.label} for r in rows])
+            out = model.predict([self._inputs_for(model, r) for r in rows])
             if len(out) != len(rows):
                 raise ModelError(f"model returned {len(out)} predictions for {len(rows)} rows")
             try:
@@ -401,6 +405,17 @@ class EvalContext:
             except KeyError:
                 raise ModelError(f"predictions have no column {self.score!r}") from None
         return self._cache[key]
+
+    def _inputs_for(self, model: Predicts, row: Mapping[str, Any]) -> dict[str, Any]:
+        """The label never reaches a model (no leakage). A packaged model sees only the
+        columns its input contract declares, so a champion and a candidate with an
+        extra input column can be scored on the same rows."""
+        contract = getattr(model, "contract", None)
+        declared = getattr(getattr(getattr(contract, "input", None), "schema", None), "names", None)
+        if declared is not None:
+            keep = set(declared) - {self.label}
+            return {k: v for k, v in row.items() if k in keep}
+        return {k: v for k, v in row.items() if k != self.label}
 
     def labels(self, rows: Sequence[Mapping[str, Any]]) -> list[Any]:
         try:
@@ -528,8 +543,9 @@ class DataDrift(Check):
 class ConceptDrift(Check):
     """Does the model err more on fresh labeled data than on its holdout?
 
-    Classification: one-sided two-proportion z-test on error rates.
-    Regression: one-sided Welch test on absolute errors. Fails when the
+    Classification (labels are booleans or 0/1 integers): one-sided
+    two-proportion z-test on error rates. Regression: one-sided Welch test
+    on absolute errors. Fails when the
     increase is significant at ``alpha`` and larger than ``min_effect``.
     """
 
@@ -545,7 +561,7 @@ class ConceptDrift(Check):
             )
         y_ref, s_ref = ctx.labels(ctx.data), ctx.scores(ctx.candidate, ctx.data, "candidate")
         y_cur, s_cur = ctx.labels(ctx.current), ctx.scores(ctx.candidate, ctx.current, "candidate_current")
-        if all(isinstance(v, bool) for v in y_ref + y_cur):
+        if _is_binary(y_ref + y_cur):
             e_ref = [p != t for p, t in zip(_labels(s_ref, self.threshold), y_ref, strict=True)]
             e_cur = [p != t for p, t in zip(_labels(s_cur, self.threshold), y_cur, strict=True)]
             stat, p = two_proportion_ztest(sum(e_ref), len(e_ref), sum(e_cur), len(e_cur))
@@ -592,7 +608,7 @@ class LatencyBudget(Check):
         timings = []
         for i in range(self.warmup + self.samples):
             batch = [
-                {k: v for k, v in ctx.data[rng.randrange(len(ctx.data))].items() if k != ctx.label}
+                ctx._inputs_for(ctx.candidate, ctx.data[rng.randrange(len(ctx.data))])
                 for _ in range(self.batch_size)
             ]
             t0 = time.perf_counter()
