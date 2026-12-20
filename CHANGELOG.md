@@ -5,7 +5,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/); v
 
 ## [Unreleased]
 
-## [0.1.0] — sin publicar
+## [0.1.0] — 2026-12-20
 
 Primera versión pública. Implementa los cuatro bloques del cronograma de la especificación
 arquitectónica y las librerías de las tres capas: núcleo y contratos, analítica y
