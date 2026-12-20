@@ -1,0 +1,80 @@
+name: release
+
+# Runs only when a maintainer pushes a version tag (e.g. v0.1.0).
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: reproducible build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tag matches datakern.__version__
+        run: |
+          version=$(python -c "import runpy; print(runpy.run_path('src/datakern/__version__.py')['__version__'])")
+          test "v${version}" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} != v${version}"; exit 1; }
+      - name: Changelog has an entry for this version
+        run: grep -q "^## \[${GITHUB_REF_NAME#v}\]" CHANGELOG.md
+      - name: Build twice and require byte-identical artifacts
+        run: python tools/reproducible_build.py --out dist --check
+      - name: Smoke-test the wheel
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install dist/*.whl
+          /tmp/smoke/bin/datakern --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS
+            dist/build-manifest.json
+
+  github-release:
+    name: GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Create the release with checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" --title "datakern ${GITHUB_REF_NAME}" \
+            --notes "Ver CHANGELOG.md. Verifica los artefactos con: sha256sum -c SHA256SUMS"
+
+  pypi:
+    name: publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    # Trusted publishing (OIDC): configure the "pypi" environment and the publisher on PyPI
+    # once; no API token is stored in the repository.
+    environment:
+      name: pypi
+      url: https://pypi.org/p/datakern
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: rm -f dist/SHA256SUMS dist/build-manifest.json
+      - uses: pypa/gh-action-pypi-publish@release/v1
