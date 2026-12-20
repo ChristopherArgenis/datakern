@@ -58,6 +58,7 @@ el prototipo cae a `ProcessTarget`.
 [SemVer](https://semver.org/lang/es/). Mientras estemos en `0.x`, una versión menor puede
 romper la API, siempre anunciado en `CHANGELOG.md` con instrucciones de migración. Las
 funciones que se van a quitar emiten `DeprecationWarning` al menos una versión menor antes.
+Los pasos para publicar una versión están en [`docs/guides/publicacion.md`](docs/guides/publicacion.md).
 
 ## Reportar problemas
 

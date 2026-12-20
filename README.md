@@ -67,8 +67,8 @@ dk.checkout("main")
 | Capa 2 · Consultas perezosas, métricas versionadas, *feature snapshots* | `datakern.analytics` | ✅ Capa 2 |
 | Capa 3 · Tracking, validación, paquetes, registro y *serving* | `datakern.ml` | ✅ Capa 3 |
 
-Más detalle en [`docs/architecture/system_design.md`](docs/architecture/system_design.md) y
-[`docs/architecture/data_contracts_spec.md`](docs/architecture/data_contracts_spec.md).
+Más detalle en [`docs/architecture/system_design.md`](https://github.com/ChristopherArgenis/datakern/blob/main/docs/architecture/system_design.md) y
+[`docs/architecture/data_contracts_spec.md`](https://github.com/ChristopherArgenis/datakern/blob/main/docs/architecture/data_contracts_spec.md).
 
 ## Analítica (Capa 2)
 
@@ -94,7 +94,7 @@ dk.DataAnalystWorkspace(dk.repo(), principal).snapshot_features(
     fs, split=dk.hash_split({"train": 0.8, "test": 0.2}, seed=1))
 ```
 
-Guía completa: [docs/guides/capa2.md](docs/guides/capa2.md).
+Guía completa: [docs/guides/capa2.md](https://github.com/ChristopherArgenis/datakern/blob/main/docs/guides/capa2.md).
 
 ## Ciencia de datos e inferencia (Capa 3)
 
@@ -114,7 +114,7 @@ admin.promote_model("churn", "1.0.0", source="exp/churn")  # producción en main
 ml.serve_models(ml.Predictor(analyst.load_model("churn")), secret=secret)  # RPC con tokens
 ```
 
-Guía completa: [docs/guides/capa3.md](docs/guides/capa3.md).
+Guía completa: [docs/guides/capa3.md](https://github.com/ChristopherArgenis/datakern/blob/main/docs/guides/capa3.md).
 
 ## Pipelines con reanudación
 
@@ -176,17 +176,17 @@ admin.audit_log(anchor=anchor)          # ...y detecta truncados o reescrituras 
 
 | Script | Qué muestra |
 | :--- | :--- |
-| [`certified_etl.py`](examples/use_cases/certified_etl.py) | deriva de esquema rechazada, evolución del contrato, alertas estadísticas y rollback |
-| [`ml_experiment.py`](examples/use_cases/ml_experiment.py) | experimentos en ramas aisladas, `log_experiment`, contrato de inferencia y promoción gobernada |
-| [`live_inference.py`](examples/use_cases/live_inference.py) | telemetría binaria por predicción y alerta de deriva en vivo por WebSocket |
-| [`ml_lifecycle.py`](examples/use_cases/ml_lifecycle.py) | *sweep* con tracking, validación contra el campeón, regresión bloqueada, promoción, rollback y serving batch/RPC/streaming con alerta de drift |
-| [`analytics_layer2.py`](examples/use_cases/analytics_layer2.py) | consulta perezosa optimizada, métricas versionadas con conflicto rechazado y *feature snapshot* estable ante datos nuevos |
+| [`certified_etl.py`](https://github.com/ChristopherArgenis/datakern/blob/main/examples/use_cases/certified_etl.py) | deriva de esquema rechazada, evolución del contrato, alertas estadísticas y rollback |
+| [`ml_experiment.py`](https://github.com/ChristopherArgenis/datakern/blob/main/examples/use_cases/ml_experiment.py) | experimentos en ramas aisladas, `log_experiment`, contrato de inferencia y promoción gobernada |
+| [`live_inference.py`](https://github.com/ChristopherArgenis/datakern/blob/main/examples/use_cases/live_inference.py) | telemetría binaria por predicción y alerta de deriva en vivo por WebSocket |
+| [`ml_lifecycle.py`](https://github.com/ChristopherArgenis/datakern/blob/main/examples/use_cases/ml_lifecycle.py) | *sweep* con tracking, validación contra el campeón, regresión bloqueada, promoción, rollback y serving batch/RPC/streaming con alerta de drift |
+| [`analytics_layer2.py`](https://github.com/ChristopherArgenis/datakern/blob/main/examples/use_cases/analytics_layer2.py) | consulta perezosa optimizada, métricas versionadas con conflicto rechazado y *feature snapshot* estable ante datos nuevos |
 
-Explicación paso a paso en la [guía de casos de uso](docs/guides/use_cases.md).
+Explicación paso a paso en la [guía de casos de uso](https://github.com/ChristopherArgenis/datakern/blob/main/docs/guides/use_cases.md).
 
 ## Rendimiento y robustez
 
-Medido en 4 vCPU (detalle y método en [docs/benchmarks.md](docs/benchmarks.md)):
+Medido en 4 vCPU (detalle y método en [docs/benchmarks.md](https://github.com/ChristopherArgenis/datakern/blob/main/docs/benchmarks.md)):
 
 | Escenario | datakern | Alternativa tradicional |
 | :--- | ---: | ---: |
@@ -196,7 +196,7 @@ Medido en 4 vCPU (detalle y método en [docs/benchmarks.md](docs/benchmarks.md))
 | Almacenamiento de 20 versiones | 6.3 MB | 109.4 MB (copias completas) |
 
 Las suites de `tests/adversary/` (concurrencia con `SIGKILL`, fuzzing, caos de red, auditoría de
-seguridad) encontraron y fijaron como regresión ocho fallos; ver [SECURITY.md](SECURITY.md).
+seguridad) encontraron y fijaron como regresión ocho fallos; ver [SECURITY.md](https://github.com/ChristopherArgenis/datakern/blob/main/SECURITY.md).
 
 ## CLI
 
@@ -216,15 +216,16 @@ make check        # ruff + mypy --strict + lint de contratos + pytest
 make dist-check   # build reproducible: dos builds, bytes idénticos
 ```
 
-Documentación: [primeros pasos](docs/guides/getting_started.md) ·
-[casos de uso](docs/guides/use_cases.md) · [diseño del sistema](docs/architecture/system_design.md) ·
-[especificación de contratos](docs/architecture/data_contracts_spec.md) ·
-[referencia de la API](docs/reference/api.md) · [benchmarks](docs/benchmarks.md) ·
-[desarrollo con Claude Code](docs/guides/dev_claude_code.md).
+Documentación: [primeros pasos](https://github.com/ChristopherArgenis/datakern/blob/main/docs/guides/getting_started.md) ·
+[casos de uso](https://github.com/ChristopherArgenis/datakern/blob/main/docs/guides/use_cases.md) · [diseño del sistema](https://github.com/ChristopherArgenis/datakern/blob/main/docs/architecture/system_design.md) ·
+[especificación de contratos](https://github.com/ChristopherArgenis/datakern/blob/main/docs/architecture/data_contracts_spec.md) ·
+[referencia de la API](https://github.com/ChristopherArgenis/datakern/blob/main/docs/reference/api.md) · [benchmarks](https://github.com/ChristopherArgenis/datakern/blob/main/docs/benchmarks.md) ·
+[desarrollo con Claude Code](https://github.com/ChristopherArgenis/datakern/blob/main/docs/guides/dev_claude_code.md) ·
+[publicar una versión](https://github.com/ChristopherArgenis/datakern/blob/main/docs/guides/publicacion.md).
 
-¿Quieres contribuir? Lee [CONTRIBUTING.md](CONTRIBUTING.md) y el
-[código de conducta](CODE_OF_CONDUCT.md). Vulnerabilidades: [SECURITY.md](SECURITY.md).
+¿Quieres contribuir? Lee [CONTRIBUTING.md](https://github.com/ChristopherArgenis/datakern/blob/main/CONTRIBUTING.md) y el
+[código de conducta](https://github.com/ChristopherArgenis/datakern/blob/main/CODE_OF_CONDUCT.md). Vulnerabilidades: [SECURITY.md](https://github.com/ChristopherArgenis/datakern/blob/main/SECURITY.md).
 
 ## Licencia
 
-Apache License 2.0 — ver [LICENSE](LICENSE).
+Apache License 2.0 — ver [LICENSE](https://github.com/ChristopherArgenis/datakern/blob/main/LICENSE).

@@ -318,9 +318,7 @@ construye dos veces y exige bytes idénticos. Emite `SHA256SUMS` y `build-manife
 | 2 | 26–31 dic | ✅ checkpoints por nodo y reanudación selectiva, registros de linaje, CLI, CI/CD de contratos y linaje, empaquetado determinista |
 | 3 | 2–24 ene | ✅ ejecutores proceso/contenedor/serverless + `HybridExecutor`, transporte WebSocket autenticado, tokens, ramas protegidas, promoción y auditoría encadenada, prototipo integrado (`examples/prototype.py`) |
 | 4 | febrero | ✅ validación adversaria (concurrencia, `SIGKILL`, fuzzing, caos de red, auditoría de seguridad), benchmarks comparativos, casos de uso ejecutables, documentación y guías de contribución, release 0.1.0 preparado |
-
 | Capa 2 | — | ✅ evaluación perezosa con optimizador, métricas declarativas versionadas, *feature snapshots* reproducibles |
-
 | Capa 3 | — | ✅ tracking de entrenamiento y *sweeps*, validación (degradación, drift de datos y de concepto, latencia), paquetes de modelo verificables, registro staging → producción → rollback, *serving* batch, RPC y streaming |
 
 Fuera del cronograma del documento (siguiente trabajo): conectores de Capa 1 (parquet, bases de
